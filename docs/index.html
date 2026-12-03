@@ -177,9 +177,9 @@
     .compare { overflow-x: auto; } .compare table { min-width: 720px; }
   }
 
-  .combo { display: inline-flex; align-items: center; gap: .08em; white-space: nowrap; }
-  .winlogo { width: .74em; height: .74em; fill: currentColor; flex: none; margin-right: .04em; }
-  h1 .winlogo { width: .62em; height: .62em; margin-right: .14em; transform: translateY(.01em); }
+  .combo { display: inline-flex; align-items: center; white-space: nowrap; }
+  .winlogo { width: .82em; height: .82em; fill: #1E90FF; flex: none; margin-right: .12em; }
+  h1 .winlogo { width: .7em; height: .7em; margin-right: .1em; transform: translateY(.01em); filter: drop-shadow(0 0 .25em rgba(30,144,255,.35)); }
 
   /* ---------------------------------------------------------- motion */
   @property --ixr { syntax: "<length>"; inherits: false; initial-value: 0px; }
@@ -325,7 +325,7 @@
 <header class="hero">
   <div class="wrap">
     <div class="eyebrow reveal pill"><i></i>Identity-aware screen guard for Windows</div>
-    <h1 class="words" aria-label="Windows+L only works if you remember. Sentra remembers for you."><span class="w combo"><svg class="winlogo" viewBox="0 0 24 24" aria-hidden="true"><rect width="11.3" height="11.3"/><rect x="12.7" width="11.3" height="11.3"/><rect y="12.7" width="11.3" height="11.3"/><rect x="12.7" y="12.7" width="11.3" height="11.3"/></svg>+L</span> only works if you remember. <span class="hl">Sentra remembers for you.</span></h1>
+    <h1 class="words" aria-label="Windows+L only works if you remember. Sentra remembers for you."><span class="w combo"><svg class="winlogo" viewBox="0 0 100 100" aria-hidden="true"><path d="M0 14 Q0 12.1 1.9 11.9 L44.3 6.9 Q46.2 6.7 46.2 8.6 V45.2 Q46.2 47.1 44.3 47.1 H1.9 Q0 47.1 0 45.2Z"/><path d="M51.4 7.8 Q51.4 6.1 53.2 5.8 L98 0.2 Q100 0 100 2 V45.2 Q100 47.1 98.1 47.1 H53.3 Q51.4 47.1 51.4 45.2Z"/><path d="M0 53.8 Q0 51.9 1.9 51.9 H44.3 Q46.2 51.9 46.2 53.8 V91 Q46.2 92.9 44.3 92.7 L1.9 88.1 Q0 87.9 0 86Z"/><path d="M51.4 53.8 Q51.4 51.9 53.3 51.9 H98.1 Q100 51.9 100 53.8 V98 Q100 100 98 99.8 L53.2 94.2 Q51.4 93.9 51.4 92.2Z"/></svg>+L</span> only works if you remember. <span class="hl">Sentra remembers for you.</span></h1>
     <p class="lede reveal" style="--d:.45s">Sentra watches the space around your eyes through your webcam. It locks your PC the moment you
       walk away, or the moment someone else sits down. It still works when you're wearing a mask, and everything
       stays on your computer.</p>
@@ -359,7 +359,7 @@
     </div>
     <div class="compare">
       <table>
-        <tr><th></th><th><span class="combo"><svg class="winlogo" viewBox="0 0 24 24" aria-hidden="true"><rect width="11.3" height="11.3"/><rect x="12.7" width="11.3" height="11.3"/><rect y="12.7" width="11.3" height="11.3"/><rect x="12.7" y="12.7" width="11.3" height="11.3"/></svg>+L</span></th><th>Screen timeout</th><th>Dynamic Lock</th><th>Presence sensing</th><th>Sentra</th></tr>
+        <tr><th></th><th><span class="combo"><svg class="winlogo" viewBox="0 0 100 100" aria-hidden="true"><path d="M0 14 Q0 12.1 1.9 11.9 L44.3 6.9 Q46.2 6.7 46.2 8.6 V45.2 Q46.2 47.1 44.3 47.1 H1.9 Q0 47.1 0 45.2Z"/><path d="M51.4 7.8 Q51.4 6.1 53.2 5.8 L98 0.2 Q100 0 100 2 V45.2 Q100 47.1 98.1 47.1 H53.3 Q51.4 47.1 51.4 45.2Z"/><path d="M0 53.8 Q0 51.9 1.9 51.9 H44.3 Q46.2 51.9 46.2 53.8 V91 Q46.2 92.9 44.3 92.7 L1.9 88.1 Q0 87.9 0 86Z"/><path d="M51.4 53.8 Q51.4 51.9 53.3 51.9 H98.1 Q100 51.9 100 53.8 V98 Q100 100 98 99.8 L53.2 94.2 Q51.4 93.9 51.4 92.2Z"/></svg>+L</span></th><th>Screen timeout</th><th>Dynamic Lock</th><th>Presence sensing</th><th>Sentra</th></tr>
         <tr><td>Works when you forget</td><td class="n">No</td><td class="p">After minutes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td></tr>
         <tr><td>Knows who is in the chair</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="y">Yes</td></tr>
         <tr><td>Locks out someone who sits down</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="y">~3 s</td></tr>
