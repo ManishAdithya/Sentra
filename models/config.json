@@ -1,0 +1,10 @@
+{
+  "features": [
+    "classic",
+    "deep"
+  ],
+  "biohash_bits": 1024,
+  "biohash_threshold": 0.6914,
+  "threshold_note": "BioHash similarity at ~1% FAR when the impostor also holds the user's PIN (worst case)",
+  "trained_on": "LFW periocular crops, 610 identities, 6724 images (+ synthetic masks)"
+}

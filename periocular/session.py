@@ -1,0 +1,159 @@
+"""Real-time capture session shared by the web console: per-frame landmarks, quality checks,
+liveness challenge and frame collection for enrol / verify / revoke."""
+import base64
+import threading
+import time
+
+import cv2
+import numpy as np
+
+from .detect import L_EYE, R_EYE, Landmarker, eye_aspect_ratio, eye_centers, periocular_crop
+from .liveness import BlinkChallenge, BlinkCounter
+
+R_EYE_RING = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246]
+L_EYE_RING = [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398]
+R_BROW = [70, 63, 105, 66, 107, 55, 65, 52, 53, 46]
+L_BROW = [300, 293, 334, 296, 336, 285, 295, 282, 283, 276]
+FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
+             148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
+IRIS_R, IRIS_L = [468, 469, 470, 471, 472], [473, 474, 475, 476, 477]
+
+ENROL_FRAMES, VERIFY_FRAMES, MIN_IOD, CHALLENGE_S = 20, 10, 55, 5.0
+
+
+class Session:
+    def __init__(self, auth):
+        self.auth = auth
+        self.lm = Landmarker(video=True)
+        self.t0 = time.time()
+        self.last_ts = -1
+        self.blinks = BlinkCounter()
+        self.lock = threading.Lock()
+        self.reset()
+
+    def reset(self):
+        self.mode, self.phase, self.user, self.pin = None, "idle", None, None
+        self.frames, self.last_cap, self.challenge, self.result = [], 0.0, None, None
+        self.started = 0.0
+
+    # ---------- commands ----------
+    def start(self, mode, user, pin):
+        user = (user or "").strip()
+        if not user or len(user) > 32:
+            return "Enter a username (1-32 characters)"
+        if len(pin or "") < 4:
+            return "PIN must be at least 4 characters"
+        if mode == "enrol" and self.auth.exists(user):
+            self.auth.store.log(event="enrol_refused", user=user, reason="username already enrolled")
+            return f"'{user}' is already enrolled. Revoke it first (requires verification)."
+        if mode in ("verify", "revoke") and not self.auth.exists(user):
+            return f"'{user}' is not enrolled"
+        self.reset()
+        self.mode, self.user, self.pin, self.phase, self.started = mode, user, pin, "capture", time.time()
+        if mode != "enrol":
+            self.challenge = BlinkChallenge(window_s=CHALLENGE_S)
+        return None
+
+    def cancel(self):
+        self.reset()
+
+    # ---------- per frame ----------
+    def process(self, bgr):
+        ts = int((time.time() - self.t0) * 1000)
+        ts = max(ts, self.last_ts + 1)
+        self.last_ts = ts
+        h, w = bgr.shape[:2]
+        pts = self.lm(bgr, ts)
+        now = time.time()
+        out = {"w": w, "h": h, "face": pts is not None, "phase": self.phase, "mode": self.mode, "user": self.user}
+        if pts is None:
+            out["hint"] = "No face detected"
+            if self.challenge and self.phase == "capture" and self.challenge.status(now) != "running":
+                self.live = self.challenge.status(now) == "pass"
+                self.phase = "compute" if len(self.frames) >= 3 else "fail_frames"
+            return self._progress(out, now)
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        ear = float(eye_aspect_ratio(pts))
+        self.blinks.update(ear)
+        r, l = eye_centers(pts)
+        iod = float(np.linalg.norm(l - r))
+        base = self.blinks.open_ear
+        eyes_open = base is None or ear > 0.8 * base
+        close_enough = iod >= MIN_IOD
+        good = eyes_open and close_enough
+        crop = periocular_crop(gray, pts)
+        n = lambda idx: (pts[idx] / [w, h]).round(4).tolist()
+        c = (r + l) / 2
+        ang = np.arctan2(l[1] - r[1], l[0] - r[0])
+        u, v = np.array([np.cos(ang), np.sin(ang)]), np.array([-np.sin(ang), np.cos(ang)])
+        cc = c - 0.1 * iod * v
+        box = [cc + sx * 1.1 * iod * u + sy * 0.46 * iod * v for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        out.update({
+            "eyes": [n(R_EYE_RING), n(L_EYE_RING)], "brows": [n(R_BROW), n(L_BROW)], "oval": n(FACE_OVAL),
+            "iris": [n(IRIS_R), n(IRIS_L)] if len(pts) >= 478 else [],
+            "box": (np.array(box) / [w, h]).round(4).tolist(),
+            "ear": round(ear, 4), "open_ear": round(base, 4) if base else None, "blinks": self.blinks.blinks,
+            "iod": round(iod, 1), "quality": {"eyes_open": eyes_open, "distance": close_enough},
+            "crop": "data:image/jpeg;base64," + base64.b64encode(cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 80])[1]).decode(),
+        })
+        if not close_enough:
+            out["hint"] = "Move closer to the camera"
+        elif not eyes_open and self.phase == "capture" and self.mode == "enrol":
+            out["hint"] = "Keep your eyes open"
+        if self.phase == "capture":
+            if self.mode == "enrol":
+                if good and now - self.last_cap > 0.12:
+                    self.frames.append(crop); self.last_cap = now
+                if len(self.frames) >= ENROL_FRAMES:
+                    self.phase = "compute"
+            else:
+                st = self.challenge.update(ear, now)
+                if good and len(self.frames) < VERIFY_FRAMES and now - self.last_cap > 0.15:
+                    self.frames.append(crop); self.last_cap = now
+                if st != "running":
+                    self.live = st == "pass"
+                    self.phase = "compute" if len(self.frames) >= 3 else "fail_frames"
+        return self._progress(out, now)
+
+    def _progress(self, out, now):
+        out["phase"] = self.phase
+        if self.mode == "enrol":
+            out["progress"] = min(1.0, len(self.frames) / ENROL_FRAMES)
+        elif self.challenge:
+            c = self.challenge
+            out["challenge"] = {"required": c.required, "seen": c.counter.blinks,
+                                "remaining": max(0.0, c.window_s - (now - (c.t0 or now))), "window": c.window_s}
+            out["progress"] = min(1.0, len(self.frames) / VERIFY_FRAMES)
+        if self.phase == "fail_frames":
+            self.result = {"kind": self.mode, "ok": False, "user": self.user,
+                           "reason": "Not enough clear frames - face the camera and try again"}
+            self.phase = "done"
+        return out
+
+    # ---------- heavy step (run in a worker thread) ----------
+    def compute(self):
+        mode, user, pin, frames = self.mode, self.user, self.pin, list(self.frames)
+        emb = self.auth.emb(frames)
+        if mode == "enrol":
+            try:
+                v = self.auth.enrol(user, pin, emb)
+                rec = self.auth.store.db[user]
+                res = {"ok": True, "reason": f"Template v{v} issued", "version": v,
+                       "template": rec["template"], "salt": rec["salt"], "bits": rec["bits"]}
+            except PermissionError as e:
+                res = {"ok": False, "reason": str(e)}
+        else:
+            live = self.live
+            r = self.auth.revoke(user, pin, emb, live=live) if mode == "revoke" else self.auth.verify(user, pin, emb, live=live)
+            res = {"ok": bool(r.get("revoked", r["accepted"])), "reason": r["reason"], "score": r.get("score"),
+                   "threshold": r.get("threshold"), "probe": r.get("probe"), "template": r.get("template"),
+                   "bits": r.get("bits"), "live": live}
+            if self.challenge:
+                res.update(blinks=self.challenge.counter.blinks, required=self.challenge.required)
+        res.update(kind=mode, user=user, frames=len(frames))
+        self.result = res
+        self.phase = "done"
+        return res
+
+    def close(self):
+        self.lm.close()

@@ -1,0 +1,275 @@
+"""Camera loop: frames -> faces -> owner score -> PresenceMonitor -> actions.
+
+Runs in a background thread. While Windows is locked the camera is released; when the user
+unlocks (with Windows' own PIN / Hello), monitoring resumes with a fresh grace period.
+"""
+import os
+import queue
+from collections import deque
+import threading
+import time
+
+import cv2
+import numpy as np
+
+from periocular.detect import Landmarker, eye_aspect_ratio, eye_centers, periocular_crop
+
+from . import winapi
+from .monitor import Observation, PresenceMonitor, State
+
+
+def _iod(pts):
+    r, l = eye_centers(pts)
+    return float(np.linalg.norm(l - r))
+
+
+class Engine:
+    def __init__(self, cfg, auth, scorer, user, on_event):
+        self.cfg, self.auth, self.scorer, self.user = cfg, auth, scorer, user
+        self.on_event = on_event              # callback(kind, payload) -> UI thread queue
+        self.monitor = PresenceMonitor(cfg, time.time())
+        self.lm = Landmarker(video=True, num_faces=cfg.max_faces, head_pose=True)
+        self.t0, self.last_ts = time.time(), -1
+        self.open_ear = []                    # recent EARs of the primary face, for "eyes open"
+        self.stop_evt = threading.Event()
+        self.pause_until = 0.0
+        self.locked_at, self.saw_locked = 0.0, False
+        self.commands = queue.Queue()
+        self.debug_frame = None               # latest annotated frame for --debug
+        self.pose = None                      # (pitch, yaw) of the closest face
+        self.owner_poses = deque(maxlen=200)  # head poses on confirmed-owner frames
+        self.seat = None                      # (x0, y0, x1, y1) px: owner's head + shoulders area
+        self.seat_ref = None                  # colour histogram of the seat with the owner in it
+        self.seat_sim = None                  # similarity of the seat to seat_ref (face lost only)
+        self.trace = None                     # per-frame CSV for tuning (dry run only)
+        if cfg.dry_run:
+            path = os.path.join(os.path.dirname(auth.store.path), "sentra_trace.csv")
+            new = not os.path.exists(path)
+            self.trace = open(path, "a", buffering=1)
+            if new:
+                self.trace.write("time,state,primary,score,onlookers,pitch,yaw,seat_sim,actions\n")
+        self.thread = threading.Thread(target=self._run, name="sentra-engine", daemon=True)
+
+    # ---------- control (called from the UI thread; applied by the engine thread) ----------
+    def start(self):
+        self.thread.start()
+
+    def stop(self):
+        self.stop_evt.set()
+        self.thread.join(timeout=5)
+
+    def pause(self, seconds):
+        self.commands.put(("pause", seconds))
+
+    def resume(self):
+        self.commands.put(("resume", None))
+
+    def lock_now(self):
+        self.commands.put(("lock", "manual"))
+
+    def _apply_commands(self, now):
+        while not self.commands.empty():
+            cmd, arg = self.commands.get_nowait()
+            if cmd == "pause":
+                self.pause_until = now + arg
+                self.monitor.pause()
+                self.on_event("shield_off", "")
+            elif cmd == "resume":
+                self._resume(now)
+            elif cmd == "lock":
+                self._lock(arg)
+            self._emit_state()
+
+    def _resume(self, now):
+        self.pause_until = 0.0
+        self.saw_locked = False
+        self.scorer.reset()
+        self.monitor.resume(now)
+
+    # ---------- loop ----------
+    def _open_camera(self):
+        cap = cv2.VideoCapture(self.cfg.camera, cv2.CAP_DSHOW if winapi.IS_WINDOWS else cv2.CAP_ANY)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        return cap
+
+    def _run(self):
+        cap, period = None, 1.0 / max(self.cfg.fps, 0.5)
+        try:
+            while not self.stop_evt.is_set():
+                tick = time.time()
+                self._apply_commands(tick)
+
+                if self.monitor.state == State.PAUSED:
+                    if self.pause_until and tick >= self.pause_until:
+                        self._resume(tick)
+                        self._emit_state()
+                    else:
+                        cap = self._release(cap)
+                        self.stop_evt.wait(0.5)
+                        continue
+
+                if winapi.is_locked():
+                    # locked by Sentra or by the user (Win+L): camera off until unlock
+                    self.saw_locked = True
+                    if self.monitor.state != State.LOCKED:
+                        self.monitor.mark_locked()
+                        self.on_event("shield_off", "")
+                        self._emit_state()
+                    cap = self._release(cap)
+                    self.stop_evt.wait(1.0)
+                    continue
+                if self.monitor.state == State.LOCKED:
+                    # unlocked again (or, in dry run / if locking failed, 5 s later): new grace period
+                    if self.saw_locked or tick - self.locked_at >= 5:
+                        self._resume(tick)
+                        self._emit_state()
+                    else:
+                        self.stop_evt.wait(0.5)
+                        continue
+
+                if cap is None:
+                    cap = self._open_camera()
+                ok, frame = cap.read()
+                if not ok:
+                    self.on_event("error", "Camera not available")
+                    cap = self._release(cap)
+                    self.stop_evt.wait(2.0)
+                    continue
+
+                ob = self._observe(frame, tick)
+                acts = self.monitor.step(ob)
+                if self.trace:
+                    self.trace.write(f"{time.strftime('%H:%M:%S', time.localtime(tick))}.{int(tick * 10) % 10},"
+                                     f"{self.monitor.state.value},{int(ob.primary)},"
+                                     f"{'' if ob.score is None else round(ob.score, 4)},{ob.onlookers},"
+                                     f"{'' if self.pose is None else round(self.pose[0], 1)},"
+                                     f"{'' if self.pose is None else round(self.pose[1], 1)},"
+                                     f"{'' if self.seat_sim is None else round(self.seat_sim, 3)},"
+                                     f"{' '.join(a.kind + ':' + a.reason for a in acts)}\n")
+                for act in acts:
+                    if act.kind == "lock":
+                        self._lock(act.reason)
+                    else:
+                        self.on_event(act.kind, act.reason)
+                self._emit_state()
+                self.stop_evt.wait(max(0.0, period - (time.time() - tick)))
+        finally:
+            self._release(cap)
+            self.lm.close()
+            if self.trace:
+                self.trace.close()
+
+    def _observe(self, frame, t):
+        ts = max(int((t - self.t0) * 1000), self.last_ts + 1)
+        self.last_ts = ts
+        faces = self.lm.detect_all(frame, ts)
+        poses = self.lm.last_poses if len(self.lm.last_poses) == len(faces) else [None] * len(faces)
+        order = sorted(range(len(faces)), key=lambda i: _iod(faces[i]), reverse=True)
+        faces, poses = [faces[i] for i in order], [poses[i] for i in order]   # closest face first
+        self.pose = poses[0] if faces else None
+
+        if not faces:
+            self.scorer.reset()
+            self.seat_sim = self._seat_similarity(frame)
+            self._debug(frame, [], None)
+            return Observation(t, primary=False, occupied=self.seat_sim >= self.cfg.seat_similarity)
+        self.seat_sim = None
+
+        primary, others = faces[0], faces[1:]
+        onlookers = sum(_iod(f) >= self.cfg.onlooker_min_iod_px for f in others)
+
+        # Only score frames where the person faces the screen the way the owner normally does.
+        # Head down at a phone gives landmarks but a distorted eye region and low scores that
+        # would look like a stranger; such frames count as "present, not scored".
+        frontal = self._frontal(self.pose)
+        ear = float(eye_aspect_ratio(primary))
+        if frontal:
+            self.open_ear = (self.open_ear + [ear])[-40:]
+        base = float(np.percentile(self.open_ear, 80)) if len(self.open_ear) >= 5 else None
+        eyes_open = base is None or ear > 0.8 * base
+        if frontal and eyes_open and _iod(primary) >= self.cfg.min_iod_px:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            self.scorer.add(self.auth.emb([periocular_crop(gray, primary)])[0])
+        score = self.scorer.score()
+        if frontal and score is not None and score >= self.cfg.owner_threshold:
+            self._learn_owner(frame, primary)
+        self._debug(frame, faces, score)
+        return Observation(t, primary=True, score=score, onlookers=int(onlookers))
+
+    def _frontal(self, pose):
+        """Within max_pitch_dev / max_yaw_dev of the owner's usual head pose (learned from
+        confirmed frames). Before anything is learned every pose is accepted."""
+        if pose is None or len(self.owner_poses) < 10:
+            return True
+        bp, by = np.median(np.array(self.owner_poses), axis=0)
+        return abs(pose[0] - bp) <= self.cfg.max_pitch_dev and abs(pose[1] - by) <= self.cfg.max_yaw_dev
+
+    def _learn_owner(self, frame, face):
+        """On confirmed-owner frames: remember the usual head pose and what the seat looks
+        like with the owner in it (head, shoulders, clothes)."""
+        if self.pose is not None:
+            self.owner_poses.append(self.pose)
+        h, w = frame.shape[:2]
+        x0, y0 = face.min(0)
+        x1, y1 = face.max(0)
+        fw, fh = x1 - x0, y1 - y0
+        self.seat = (int(max(0, x0 - 0.5 * fw)), int(max(0, y0)), int(min(w, x1 + 0.5 * fw)), int(min(h, y1 + 1.2 * fh)))
+        hist = self._seat_hist(frame)
+        if hist is not None:
+            self.seat_ref = hist if self.seat_ref is None else 0.9 * self.seat_ref + 0.1 * hist
+
+    def _seat_hist(self, frame):
+        x0, y0, x1, y1 = self.seat
+        roi = frame[y0:y1, x0:x1]
+        if roi.size == 0:
+            return None
+        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        hist = cv2.calcHist([hsv], [0, 1], None, [30, 32], [0, 180, 0, 256])
+        return cv2.normalize(hist, hist).astype(np.float32)
+
+    def _seat_similarity(self, frame):
+        """How much the seat area still looks like it did with the owner in it (1 = same,
+        ~0 = different). High while the owner sits there with the face hidden; low when the
+        chair is empty and the background shows."""
+        if self.seat is None or self.seat_ref is None:
+            return 0.0
+        hist = self._seat_hist(frame)
+        if hist is None:
+            return 0.0
+        return float(cv2.compareHist(self.seat_ref, hist, cv2.HISTCMP_CORREL))
+
+    # ---------- helpers ----------
+    def _lock(self, reason):
+        self.locked_at, self.saw_locked = time.time(), False
+        self.monitor.mark_locked()
+        self.scorer.reset()
+        self.on_event("shield_off", "")
+        self.auth.store.log(event="sentra_lock", user=self.user, reason=reason, dry_run=self.cfg.dry_run,
+                            score=None if self.monitor.last_score is None else round(self.monitor.last_score, 4))
+        if self.cfg.dry_run:
+            self.on_event("notice", f"[dry run] would lock: {reason}")
+        else:
+            winapi.lock_workstation()
+        self.on_event("locked", reason)
+        self._emit_state()
+
+    def _emit_state(self):
+        m = self.monitor
+        self.on_event("state", {"state": m.state.value, "score": m.last_score, "shield": m.shield})
+
+    def _release(self, cap):
+        if cap is not None:
+            cap.release()
+        return None
+
+    def _debug(self, frame, faces, score):
+        img = frame.copy()
+        for i, f in enumerate(faces):
+            x0, y0 = f.min(0).astype(int)
+            x1, y1 = f.max(0).astype(int)
+            cv2.rectangle(img, (x0, y0), (x1, y1), (0, 200, 0) if i == 0 else (0, 140, 255), 2)
+        txt = f"{self.monitor.state.value}  score={'-' if score is None else f'{score:.3f}'}  faces={len(faces)}  seat={'-' if self.seat_sim is None else f'{self.seat_sim:.2f}'}"
+        if self.pose is not None:
+            txt += f"  pitch={self.pose[0]:.0f} yaw={self.pose[1]:.0f}"
+        cv2.putText(img, txt, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+        self.debug_frame = img

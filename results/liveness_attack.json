@@ -1,0 +1,7 @@
+{
+  "attacks": 100,
+  "attacks_accepted": 1,
+  "APCER": 0.01,
+  "images_with_any_false_blink": 1,
+  "mean_false_blinks": 0.02
+}

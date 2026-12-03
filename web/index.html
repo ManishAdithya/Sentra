@@ -1,0 +1,698 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Periocular ID</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wdth,wght@0,75..100,400..700;1,75..100,400..700&display=swap">
+<style>
+:root{
+  --graphite:#10161B; --panel:#161F26; --panel-2:#1C2730; --line:#2A3843; --line-soft:#22303A;
+  --ink:#E2E9ED; --ink-2:#9AABB6; --ink-3:#687B88;
+  --hazel:#E3A447; --hazel-soft:rgba(227,164,71,.14);
+  --granted:#5FC28E; --denied:#E8665B; --info:#7FB2D9;
+  --r-lg:14px; --r-sm:8px;
+  --font:"Instrument Sans","Segoe UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+[hidden]{display:none !important}
+html,body{margin:0;background:var(--graphite);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.5}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--hazel);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+
+/* ---------- header ---------- */
+header{display:flex;align-items:center;gap:28px;padding:18px 32px;border-bottom:1px solid var(--line-soft)}
+.mark{display:flex;align-items:center;gap:12px}
+.mark svg{width:38px;height:24px}
+.mark h1{margin:0;font-size:20px;font-weight:650;letter-spacing:-.01em;font-stretch:90%}
+.mark h1 span{color:var(--ink-3);font-weight:450}
+nav{display:flex;gap:4px;margin-left:12px}
+nav button{background:none;border:0;padding:8px 14px;border-radius:var(--r-sm);color:var(--ink-2);cursor:pointer}
+nav button:hover{color:var(--ink);background:var(--panel)}
+nav button[aria-selected=true]{color:var(--ink);background:var(--panel-2);box-shadow:inset 0 -2px 0 var(--hazel)}
+.status{margin-left:auto;display:flex;gap:22px;color:var(--ink-2);font-size:13.5px}
+.status b{color:var(--ink);font-weight:600}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ink-3);margin-right:7px;vertical-align:1px}
+.dot.on{background:var(--granted);box-shadow:0 0 0 3px rgba(95,194,142,.18)}
+.dot.off{background:var(--denied)}
+
+main{padding:24px 32px 40px;max-width:1520px;margin:0 auto}
+.view{display:none}.view.active{display:block}
+
+/* ---------- scanner ---------- */
+.scanner{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:24px;align-items:start}
+.aperture{position:relative;aspect-ratio:16/10;border-radius:var(--r-lg);overflow:hidden;background:#0A0F13;border:1px solid var(--line)}
+.aperture video,.aperture canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.aperture video{transform:scaleX(-1)}
+.aperture .placeholder{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--ink-2);padding:32px}
+.aperture .placeholder p{max-width:44ch;margin:8px auto 18px}
+.hint{position:absolute;left:20px;top:18px;padding:7px 12px;border-radius:999px;background:rgba(16,22,27,.78);backdrop-filter:blur(6px);font-size:14px;color:var(--ink);display:none}
+.hint.show{display:block}
+.hint::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--hazel);margin-right:8px;vertical-align:1px}
+.readout{position:absolute;right:20px;top:18px;display:flex;gap:16px;padding:7px 14px;border-radius:999px;background:rgba(16,22,27,.78);backdrop-filter:blur(6px);font-size:13px;color:var(--ink-2)}
+.readout b{color:var(--ink);font-weight:600}
+
+/* challenge */
+.challenge{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);display:none;align-items:center;gap:22px;padding:16px 26px;border-radius:18px;background:rgba(16,22,27,.86);backdrop-filter:blur(8px);border:1px solid var(--line)}
+.challenge.show{display:flex}
+.challenge .ask{font-size:26px;font-weight:650;font-stretch:85%;letter-spacing:-.01em}
+.challenge .ask small{display:block;font-size:13px;font-weight:450;color:var(--ink-2);letter-spacing:0;font-stretch:100%}
+.eyes{display:flex;gap:10px}
+.eye-glyph{width:46px;height:28px}
+.eye-glyph path.lid{fill:none;stroke:var(--ink-3);stroke-width:2;transition:stroke .2s}
+.eye-glyph circle{fill:var(--ink-3);transition:opacity .2s}
+.eye-glyph.done path.lid{stroke:var(--hazel)}
+.eye-glyph.done circle{opacity:0}
+.eye-glyph.done path.closed{stroke:var(--hazel);opacity:1}
+.eye-glyph path.closed{fill:none;stroke-width:2.5;opacity:0;transition:opacity .2s}
+.timer{width:54px;height:54px}
+.timer circle{fill:none;stroke-width:4}
+.timer .track{stroke:var(--line)}
+.timer .run{stroke:var(--hazel);stroke-linecap:round;transform:rotate(-90deg);transform-origin:center}
+.timer text{fill:var(--ink);font-size:15px;font-weight:600;text-anchor:middle;dominant-baseline:central;font-family:var(--font)}
+
+/* capture progress */
+.capture{position:absolute;left:24px;right:24px;bottom:24px;display:none}
+.capture.show{display:block}
+.capture .lbl{display:flex;justify-content:space-between;font-size:14px;margin-bottom:8px;text-shadow:0 1px 4px #000}
+.bar{height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--hazel);transition:width .15s}
+
+/* verdict */
+.verdict{position:absolute;inset:0;display:none;place-items:center;background:rgba(10,15,19,.62);backdrop-filter:blur(3px)}
+.verdict.show{display:grid}
+.verdict .card{min-width:400px;max-width:520px;padding:30px 34px;border-radius:18px;background:var(--panel);border:1px solid var(--line);box-shadow:0 30px 80px rgba(0,0,0,.45)}
+.verdict .card.ok{border-color:rgba(95,194,142,.55)}
+.verdict .card.no{border-color:rgba(232,102,91,.55)}
+.verdict h2{margin:0 0 4px;font-size:34px;font-weight:650;font-stretch:85%;letter-spacing:-.015em}
+.verdict .ok h2{color:var(--granted)} .verdict .no h2{color:var(--denied)}
+.verdict p{margin:0;color:var(--ink-2)}
+.verdict dl{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;margin:20px 0 22px;font-size:14px}
+.verdict dt{color:var(--ink-3)} .verdict dd{margin:0}
+@media (prefers-reduced-motion:no-preference){.verdict.show .card{animation:rise .32s cubic-bezier(.2,.8,.2,1)}}
+@keyframes rise{from{transform:translateY(12px) scale(.98);opacity:0}}
+
+/* action bar */
+.actions{margin-top:16px;padding:16px;border-radius:var(--r-lg);background:var(--panel);border:1px solid var(--line-soft)}
+.seg{display:flex;gap:6px;padding:4px;background:var(--graphite);border-radius:11px;width:max-content}
+.seg button{border:0;background:none;padding:9px 18px;border-radius:8px;color:var(--ink-2);cursor:pointer;font-weight:550}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed=true]{background:var(--panel-2);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.seg button kbd{font:inherit;font-size:11.5px;color:var(--ink-3);margin-left:6px;padding:1px 5px;border:1px solid var(--line);border-radius:4px}
+.form{display:flex;gap:12px;align-items:flex-end;margin-top:16px;flex-wrap:wrap}
+.field{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--ink-2)}
+.field input{width:220px;padding:10px 12px;background:var(--graphite);border:1px solid var(--line);border-radius:var(--r-sm)}
+.field input:focus{border-color:var(--hazel);outline:none}
+.btn{padding:10px 20px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--panel-2);cursor:pointer;font-weight:600}
+.btn:hover{border-color:var(--ink-3)}
+.btn.primary{background:var(--hazel);border-color:var(--hazel);color:#1C1408}
+.btn.primary:hover{filter:brightness(1.07)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.form .note{font-size:13.5px;color:var(--ink-2);max-width:46ch;margin:0 0 4px}
+.form .err{flex-basis:100%;color:var(--denied);font-size:14px;margin:0;display:none}
+.form .err.show{display:block}
+
+/* side column */
+.side{display:flex;flex-direction:column;gap:16px}
+.card{background:var(--panel);border:1px solid var(--line-soft);border-radius:var(--r-lg);padding:18px 20px}
+.card h3{margin:0 0 2px;font-size:15px;font-weight:620}
+.card .sub{margin:0 0 14px;color:var(--ink-3);font-size:13px}
+#ear-chart{width:100%;height:96px;display:block}
+.ear-stats{display:flex;justify-content:space-between;font-size:13px;color:var(--ink-2);margin-top:8px}
+.ear-stats b{color:var(--ink);font-weight:600}
+.crop{width:100%;aspect-ratio:192/80;border-radius:var(--r-sm);background:var(--graphite);display:block;object-fit:cover;image-rendering:auto;border:1px solid var(--line-soft)}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.steps li{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:center;padding:7px 0;color:var(--ink-3);font-size:14px}
+.steps li .n{width:22px;height:22px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;font-size:11.5px}
+.steps li .t{font-size:12.5px}
+.steps li.active{color:var(--ink)} .steps li.active .n{border-color:var(--hazel);color:var(--hazel)}
+.steps li.done{color:var(--ink-2)} .steps li.done .n{background:var(--hazel-soft);border-color:transparent;color:var(--hazel)}
+@media (prefers-reduced-motion:no-preference){.steps li.active .n{animation:pulse 1.2s ease-in-out infinite}}
+@keyframes pulse{50%{box-shadow:0 0 0 5px var(--hazel-soft)}}
+.gauge{position:relative;height:44px;margin:6px 0 10px}
+.gauge .scale{position:absolute;left:0;right:0;top:16px;height:8px;border-radius:4px;background:linear-gradient(90deg,rgba(232,102,91,.35),rgba(232,102,91,.12) 48%,rgba(95,194,142,.14) 48%,rgba(95,194,142,.4))}
+.gauge .thr{position:absolute;top:8px;width:2px;height:24px;background:var(--ink)}
+.gauge .mk{position:absolute;top:12px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:var(--ink-3);border:3px solid var(--panel);display:none;transition:left .4s}
+.gauge .lo,.gauge .hi{position:absolute;top:30px;font-size:12px;color:var(--ink-3)}
+.gauge .hi{right:0}
+.score-line{display:flex;justify-content:space-between;align-items:baseline}
+.score-line .big{font-size:30px;font-weight:650;font-stretch:85%}
+.score-line span{color:var(--ink-2);font-size:13px}
+
+/* ---------- vault ---------- */
+.vault{display:grid;grid-template-columns:300px minmax(0,1fr);gap:24px;align-items:start}
+.users{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.users button{width:100%;text-align:left;padding:12px 14px;border-radius:var(--r-sm);background:none;border:1px solid transparent;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
+.users button:hover{background:var(--panel-2)}
+.users button[aria-current=true]{background:var(--panel-2);border-color:var(--line)}
+.users .v{font-size:12.5px;color:var(--ink-3)}
+.empty{color:var(--ink-2);font-size:14px;padding:6px 2px}
+.vault-main{display:grid;grid-template-columns:auto minmax(0,1fr);gap:28px;align-items:start}
+.grid{display:grid;grid-template-columns:repeat(32,12px);gap:2px;padding:14px;background:var(--graphite);border-radius:var(--r-sm);border:1px solid var(--line-soft)}
+.grid i{width:12px;height:12px;border-radius:2px;background:#25323C}
+.grid i.b1{background:var(--hazel)}
+.grid i.diff{background:var(--denied)}
+.grid i.same{background:#3F7E5E}
+.grid i.same.b1{background:var(--granted)}
+.legend{display:flex;gap:16px;margin-top:12px;font-size:13px;color:var(--ink-2);flex-wrap:wrap}
+.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:7px;vertical-align:-1px;background:var(--c)}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:10px 18px;font-size:14px;margin:0}
+.facts dt{color:var(--ink-3)} .facts dd{margin:0;word-break:break-all}
+.toggle{display:flex;gap:6px;margin:0 0 14px}
+.toggle button{padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:none;color:var(--ink-2);cursor:pointer;font-size:13px}
+.toggle button[aria-pressed=true]{color:var(--ink);background:var(--panel-2)}
+.toggle button:disabled{opacity:.4;cursor:not-allowed}
+.explain{color:var(--ink-2);font-size:14px;max-width:62ch}
+
+/* ---------- evaluation ---------- */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:20px}
+.kpi .v{font-size:40px;font-weight:650;font-stretch:80%;letter-spacing:-.02em;line-height:1.1}
+.kpi .v small{font-size:20px;color:var(--ink-2);font-weight:500}
+.kpi p{margin:6px 0 0;color:var(--ink-2);font-size:13.5px}
+.figs{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.figs figure{margin:0}
+.figs img{width:100%;border-radius:var(--r-sm);background:#fff;display:block}
+.figs figcaption{color:var(--ink-2);font-size:13.5px;margin-top:10px}
+.figs .wide{grid-column:1/-1}
+table.t{width:100%;border-collapse:collapse;font-size:14px}
+table.t th{text-align:left;font-weight:550;color:var(--ink-3);padding:8px 10px;border-bottom:1px solid var(--line)}
+table.t td{padding:9px 10px;border-bottom:1px solid var(--line-soft)}
+table.t td.r,table.t th.r{text-align:right}
+table.t tr.hl td{color:var(--ink);background:var(--hazel-soft)}
+
+/* ---------- audit ---------- */
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12.5px;font-weight:600;background:var(--panel-2);color:var(--ink-2)}
+.badge.ok{background:rgba(95,194,142,.15);color:var(--granted)}
+.badge.no{background:rgba(232,102,91,.15);color:var(--denied)}
+.badge.info{background:rgba(127,178,217,.14);color:var(--info)}
+
+.toast{position:fixed;right:24px;bottom:24px;padding:12px 16px;border-radius:10px;background:var(--panel-2);border:1px solid var(--line);max-width:380px;display:none;font-size:14px;box-shadow:0 12px 40px rgba(0,0,0,.4)}
+.toast.show{display:block}
+.toast.no{border-color:rgba(232,102,91,.6)}
+
+@media (max-width:1100px){.scanner,.vault,.vault-main{grid-template-columns:1fr}.kpis{grid-template-columns:1fr 1fr}.figs{grid-template-columns:1fr}.status{display:none}}
+@media (max-width:640px){header{flex-wrap:wrap;padding:14px 16px}main{padding:16px}nav{margin-left:0;overflow-x:auto}.grid{grid-template-columns:repeat(32,8px)}.grid i{width:8px;height:8px}.verdict .card{min-width:0;margin:16px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="mark">
+    <svg viewBox="0 0 38 24" aria-hidden="true"><path d="M2 12C8 3.5 30 3.5 36 12C30 20.5 8 20.5 2 12Z" fill="none" stroke="#E3A447" stroke-width="2"/><circle cx="19" cy="12" r="5.2" fill="none" stroke="#E2E9ED" stroke-width="2"/><circle cx="19" cy="12" r="1.9" fill="#E2E9ED"/></svg>
+    <h1>Periocular ID <span>access console</span></h1>
+  </div>
+  <nav role="tablist" aria-label="Sections">
+    <button role="tab" aria-selected="true" data-view="scanner">Scanner</button>
+    <button role="tab" aria-selected="false" data-view="vault">Template vault</button>
+    <button role="tab" aria-selected="false" data-view="eval">Evaluation</button>
+    <button role="tab" aria-selected="false" data-view="audit">Audit log</button>
+  </nav>
+  <div class="status">
+    <span><i class="dot" id="conn-dot"></i><span id="conn-text">Connecting</span></span>
+    <span>Threshold <b class="num" id="thr-text">–</b></span>
+    <span>Enrolled <b class="num" id="users-text">–</b></span>
+  </div>
+</header>
+
+<main>
+<!-- ================= SCANNER ================= -->
+<section class="view active" id="view-scanner" aria-label="Scanner">
+  <div class="scanner">
+    <div>
+      <div class="aperture" id="aperture">
+        <video id="video" autoplay muted playsinline></video>
+        <canvas id="overlay"></canvas>
+        <div class="placeholder" id="placeholder">
+          <div>
+            <svg width="64" height="40" viewBox="0 0 38 24" aria-hidden="true"><path d="M2 12C8 3.5 30 3.5 36 12C30 20.5 8 20.5 2 12Z" fill="none" stroke="#687B88" stroke-width="1.5"/><circle cx="19" cy="12" r="5.2" fill="none" stroke="#687B88" stroke-width="1.5"/></svg>
+            <p id="cam-msg">The scanner needs your webcam. Video stays on this computer; only the eye region is analysed.</p>
+            <button class="btn primary" id="cam-start">Turn on camera</button>
+          </div>
+        </div>
+        <div class="hint" id="hint"></div>
+        <div class="readout" id="readout" hidden><span>Eye distance <b class="num" id="ro-iod">–</b> px</span><span>Blinks <b class="num" id="ro-blinks">0</b></span></div>
+        <div class="capture" id="capture"><div class="lbl"><span id="cap-label">Capturing enrolment frames</span><span class="num" id="cap-count"></span></div><div class="bar"><i id="cap-bar"></i></div></div>
+        <div class="challenge" id="challenge" role="status" aria-live="polite">
+          <div class="ask"><span id="ch-text">Blink twice</span><small>Liveness check: a photo cannot do this</small></div>
+          <div class="eyes" id="ch-eyes"></div>
+          <svg class="timer" viewBox="0 0 54 54" aria-hidden="true"><circle class="track" cx="27" cy="27" r="23"/><circle class="run" id="ch-ring" cx="27" cy="27" r="23" stroke-dasharray="144.5" stroke-dashoffset="0"/><text x="27" y="28" id="ch-sec">5</text></svg>
+        </div>
+        <div class="verdict" id="verdict" role="alertdialog" aria-labelledby="vd-title">
+          <div class="card" id="vd-card">
+            <h2 id="vd-title">Access granted</h2>
+            <p id="vd-sub"></p>
+            <dl id="vd-facts"></dl>
+            <button class="btn" id="vd-close">Done</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <div class="seg" role="group" aria-label="Action">
+          <button aria-pressed="false" data-mode="enrol">Enrol <kbd>E</kbd></button>
+          <button aria-pressed="false" data-mode="verify">Verify <kbd>V</kbd></button>
+          <button aria-pressed="false" data-mode="revoke">Revoke <kbd>R</kbd></button>
+        </div>
+        <form class="form" id="form" hidden autocomplete="off">
+          <label class="field">Username<input id="f-user" maxlength="32" required></label>
+          <label class="field">PIN<input id="f-pin" type="password" minlength="4" maxlength="24" required inputmode="text"></label>
+          <button class="btn primary" id="f-go" type="submit">Start</button>
+          <button class="btn" type="button" id="f-cancel">Cancel</button>
+          <p class="note" id="f-note"></p>
+          <p class="err" id="f-err" role="alert"></p>
+        </form>
+      </div>
+    </div>
+
+    <aside class="side">
+      <div class="card">
+        <h3>Eye openness</h3>
+        <p class="sub">Eye aspect ratio per frame. A blink is a dip below the dashed line for 2–12 frames.</p>
+        <canvas id="ear-chart"></canvas>
+        <div class="ear-stats"><span>Now <b class="num" id="ear-now">–</b></span><span>Your open level <b class="num" id="ear-open">–</b></span><span>Blinks <b class="num" id="ear-blinks">0</b></span></div>
+      </div>
+      <div class="card">
+        <h3>What the system sees</h3>
+        <p class="sub">Eyes levelled and scaled to a fixed size. Everything outside this band is ignored.</p>
+        <img class="crop" id="crop" alt="Aligned periocular region from the live camera">
+      </div>
+      <div class="card">
+        <h3>Pipeline</h3>
+        <ol class="steps" id="steps">
+          <li data-s="detect"><span class="n">1</span><span>Find 478 face landmarks</span><span class="t"></span></li>
+          <li data-s="align"><span class="n">2</span><span>Align and crop the eye band</span><span class="t"></span></li>
+          <li data-s="live"><span class="n">3</span><span>Liveness: blink challenge</span><span class="t"></span></li>
+          <li data-s="feat"><span class="n">4</span><span>LBP+HOG and DINOv2 features</span><span class="t"></span></li>
+          <li data-s="hash"><span class="n">5</span><span>BioHash with your PIN</span><span class="t"></span></li>
+          <li data-s="match"><span class="n">6</span><span>Compare with stored code</span><span class="t"></span></li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3>Match score</h3>
+        <p class="sub" id="score-sub">Bits that agree between the live code and the stored one.</p>
+        <div class="score-line"><span class="big num" id="score-big">–</span><span id="score-bits"></span></div>
+        <div class="gauge" aria-hidden="true"><div class="scale"></div><div class="thr" id="g-thr"></div><div class="mk" id="g-mk"></div><span class="lo">0.40</span><span class="hi">1.00</span></div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- ================= VAULT ================= -->
+<section class="view" id="view-vault" aria-label="Template vault">
+  <div class="vault">
+    <div class="card">
+      <h3>Enrolled people</h3>
+      <p class="sub">What the database holds for each person.</p>
+      <ul class="users" id="user-list"></ul>
+    </div>
+    <div class="card">
+      <h3 id="vt-title">Select a person</h3>
+      <p class="sub" id="vt-sub">Their stored record appears here.</p>
+      <div class="toggle" id="vt-toggle" hidden>
+        <button aria-pressed="true" data-v="stored">Stored code</button>
+        <button aria-pressed="false" data-v="match">Last verification</button>
+        <button aria-pressed="false" data-v="reissue">Before vs after revoke</button>
+      </div>
+      <div class="vault-main" id="vt-main" hidden>
+        <div>
+          <div class="grid" id="bitgrid" role="img" aria-label="1024-bit template shown as a 32 by 32 grid"></div>
+          <div class="legend" id="vt-legend"></div>
+        </div>
+        <div>
+          <dl class="facts" id="vt-facts"></dl>
+          <p class="explain" id="vt-explain"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= EVALUATION ================= -->
+<section class="view" id="view-eval" aria-label="Evaluation">
+  <div class="kpis" id="kpis"></div>
+  <div class="card" style="margin-bottom:16px">
+    <h3>Every configuration tested</h3>
+    <p class="sub">Equal error rate on LFW, mean of 3 splits, 183 people never seen in training. Lower is better.</p>
+    <table class="t" id="eval-table"></table>
+  </div>
+  <div class="figs">
+    <figure class="card"><img src="/results/mask_effect.png" alt="Bar chart: masks raise a conventional face system's error from 11.2% to 29.9% while periocular moves from 11.7% to 12.4%"><figcaption>Masks barely affect the periocular system.</figcaption></figure>
+    <figure class="card"><img src="/results/biohash_security.png" alt="Histograms of BioHash similarity for genuine users, impostors with a stolen key, and revoked templates"><figcaption>Protected templates: a reissued code looks like a stranger's.</figcaption></figure>
+    <figure class="card wide"><img src="/results/det_curves.png" alt="DET curves comparing face and periocular systems with and without masks"><figcaption>DET curves: false rejects against false accepts at every threshold.</figcaption></figure>
+  </div>
+</section>
+
+<!-- ================= AUDIT ================= -->
+<section class="view" id="view-audit" aria-label="Audit log">
+  <div class="card">
+    <h3>Audit log</h3>
+    <p class="sub">Every enrolment, verification and revocation, including refused attempts. Newest first.</p>
+    <table class="t" id="audit-table"></table>
+  </div>
+</section>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const S = {ws:null, inflight:false, mode:null, phase:'idle', ears:[], openEar:null, threshold:0.69, users:[],
+           last:{}, revoked:{}, selected:null, vaultView:'stored', camOn:false, resultShown:false};
+
+/* ---------- tabs ---------- */
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => showView(b.dataset.view));
+function showView(v){
+  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-selected', b.dataset.view === v));
+  document.querySelectorAll('.view').forEach(s => s.classList.toggle('active', s.id === 'view-' + v));
+  if (v === 'vault') loadVault(); if (v === 'audit') loadAudit(); if (v === 'eval') loadEval();
+}
+
+/* ---------- toast ---------- */
+let toastT;
+function toast(msg, bad){ const t = $('#toast'); t.textContent = msg; t.className = 'toast show' + (bad ? ' no' : ''); clearTimeout(toastT); toastT = setTimeout(() => t.className = 'toast', 4200); }
+
+/* ---------- server state ---------- */
+async function refreshState(){
+  const r = await fetch('/api/state').then(r => r.json());
+  S.users = r.users; S.threshold = r.threshold;
+  $('#thr-text').textContent = r.threshold.toFixed(3);
+  $('#users-text').textContent = r.users.length;
+  $('#g-thr').style.left = pct(r.threshold) + '%';
+}
+const pct = v => Math.max(0, Math.min(100, (v - 0.4) / 0.6 * 100));
+
+/* ---------- camera + socket ---------- */
+const video = $('#video'), overlay = $('#overlay'), octx = overlay.getContext('2d');
+const grab = document.createElement('canvas'), gctx = grab.getContext('2d');
+$('#cam-start').onclick = startCamera;
+async function startCamera(){
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280}, height:{ideal:720}, facingMode:'user'}, audio:false});
+    video.srcObject = stream; await video.play();
+    $('#placeholder').hidden = true; $('#readout').hidden = false; S.camOn = true;
+    connect();
+  } catch (e) {
+    $('#cam-msg').textContent = 'The camera could not start: ' + (e.name === 'NotAllowedError' ? 'permission was blocked. Allow camera access for localhost in the address bar, then try again.' : (e.message || e.name) + '. Close other apps using the camera and try again.');
+  }
+}
+function connect(){
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.binaryType = 'arraybuffer'; S.ws = ws;
+  ws.onopen = () => { setConn(true); S.inflight = false; pump(); };
+  ws.onclose = () => { setConn(false); setTimeout(connect, 1500); };
+  ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.type === 'frame'){ S.inflight = false; onFrame(m); pump(); } else if (m.type === 'ack') onAck(m); };
+}
+function setConn(on){ $('#conn-dot').className = 'dot ' + (on ? 'on' : 'off'); $('#conn-text').textContent = on ? 'Engine online' : 'Engine offline'; }
+function pump(){
+  if (!S.ws || S.ws.readyState !== 1 || S.inflight || !video.videoWidth) { if (S.ws && S.ws.readyState === 1 && !S.inflight) setTimeout(pump, 50); return; }
+  const w = 640, h = Math.round(w * video.videoHeight / video.videoWidth);
+  grab.width = w; grab.height = h; gctx.drawImage(video, 0, 0, w, h);
+  S.inflight = true;
+  grab.toBlob(b => b.arrayBuffer().then(buf => S.ws.send(buf)), 'image/jpeg', 0.8);
+}
+
+/* ---------- drawing ---------- */
+function fitOverlay(){
+  const r = overlay.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  if (overlay.width !== Math.round(r.width * dpr)) { overlay.width = Math.round(r.width * dpr); overlay.height = Math.round(r.height * dpr); }
+  return dpr;
+}
+function mapper(m){
+  // video uses object-fit:cover and is mirrored; map normalised frame coords to overlay pixels
+  const W = overlay.width, H = overlay.height, fa = m.w / m.h, ca = W / H;
+  let sw, sh, ox, oy; if (fa > ca) { sh = H; sw = H * fa; ox = (W - sw) / 2; oy = 0; } else { sw = W; sh = W / fa; ox = 0; oy = (H - sh) / 2; }
+  return ([x, y]) => [W - (ox + x * sw), oy + y * sh];
+}
+function draw(m){
+  const dpr = fitOverlay(), W = overlay.width, H = overlay.height;
+  octx.clearRect(0, 0, W, H);
+  if (!m.face) return;
+  const P = mapper(m), hz = '#E3A447', capturing = m.phase === 'capture';
+  // dim everything except the periocular band
+  octx.save();
+  octx.fillStyle = 'rgba(10,15,19,0.58)'; octx.fillRect(0, 0, W, H);
+  octx.globalCompositeOperation = 'destination-out';
+  const box = m.box.map(P);
+  octx.beginPath(); box.forEach((p, i) => i ? octx.lineTo(...p) : octx.moveTo(...p)); octx.closePath(); octx.fill();
+  octx.restore();
+  // face oval (faint)
+  octx.setLineDash([2 * dpr, 6 * dpr]); octx.strokeStyle = 'rgba(226,233,237,0.28)'; octx.lineWidth = 1.2 * dpr;
+  octx.beginPath(); m.oval.map(P).forEach((p, i) => i ? octx.lineTo(...p) : octx.moveTo(...p)); octx.closePath(); octx.stroke();
+  octx.setLineDash([]);
+  // band corners
+  octx.strokeStyle = hz; octx.lineWidth = 2.5 * dpr;
+  const L = Math.hypot(box[1][0] - box[0][0], box[1][1] - box[0][1]) * 0.12;
+  for (let i = 0; i < 4; i++){
+    const a = box[i], b = box[(i + 1) % 4], c = box[(i + 3) % 4];
+    const ub = [(b[0] - a[0]), (b[1] - a[1])], ul = Math.hypot(...ub), uc = [(c[0] - a[0]), (c[1] - a[1])], cl = Math.hypot(...uc);
+    octx.beginPath(); octx.moveTo(a[0] + ub[0] / ul * L, a[1] + ub[1] / ul * L); octx.lineTo(...a); octx.lineTo(a[0] + uc[0] / cl * L * 0.8, a[1] + uc[1] / cl * L * 0.8); octx.stroke();
+  }
+  // scanning sweep while capturing
+  if (capturing && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+    const t = (performance.now() / 1400) % 1, a = box[0], b = box[1], d = box[3], c = box[2];
+    const p1 = [a[0] + (d[0] - a[0]) * t, a[1] + (d[1] - a[1]) * t], p2 = [b[0] + (c[0] - b[0]) * t, b[1] + (c[1] - b[1]) * t];
+    octx.strokeStyle = 'rgba(227,164,71,0.75)'; octx.lineWidth = 1.5 * dpr; octx.beginPath(); octx.moveTo(...p1); octx.lineTo(...p2); octx.stroke();
+  }
+  // brows, eye contours, irises
+  octx.lineWidth = 1.4 * dpr; octx.strokeStyle = 'rgba(226,233,237,0.55)';
+  m.brows.forEach(br => { octx.beginPath(); br.map(P).forEach((p, i) => i ? octx.lineTo(...p) : octx.moveTo(...p)); octx.stroke(); });
+  octx.strokeStyle = hz; octx.lineWidth = 1.6 * dpr;
+  m.eyes.forEach(e => { octx.beginPath(); e.map(P).forEach((p, i) => i ? octx.lineTo(...p) : octx.moveTo(...p)); octx.closePath(); octx.stroke(); });
+  m.iris.forEach(ir => {
+    const pts = ir.map(P), c = pts[0], r = pts.slice(1).reduce((s, p) => s + Math.hypot(p[0] - c[0], p[1] - c[1]), 0) / 4;
+    octx.strokeStyle = 'rgba(226,233,237,0.85)'; octx.lineWidth = 1.2 * dpr;
+    octx.beginPath(); octx.arc(c[0], c[1], r, 0, Math.PI * 2); octx.stroke();
+    octx.fillStyle = hz; octx.beginPath(); octx.arc(c[0], c[1], 1.8 * dpr, 0, Math.PI * 2); octx.fill();
+  });
+}
+let lastFrame = null;
+(function anim(){ if (lastFrame && lastFrame.phase === 'capture') draw(lastFrame); requestAnimationFrame(anim); })();
+
+/* ---------- EAR chart ---------- */
+const ec = $('#ear-chart'), ectx = ec.getContext('2d');
+function drawEar(){
+  const dpr = window.devicePixelRatio || 1, r = ec.getBoundingClientRect();
+  ec.width = r.width * dpr; ec.height = r.height * dpr; const W = ec.width, H = ec.height;
+  ectx.clearRect(0, 0, W, H);
+  const max = 0.45, y = v => H - Math.min(v / max, 1) * (H - 6 * dpr) - 3 * dpr;
+  ectx.strokeStyle = '#22303A'; ectx.lineWidth = 1;
+  [0.1, 0.2, 0.3, 0.4].forEach(v => { ectx.beginPath(); ectx.moveTo(0, y(v)); ectx.lineTo(W, y(v)); ectx.stroke(); });
+  if (S.openEar){ ectx.setLineDash([5 * dpr, 4 * dpr]); ectx.strokeStyle = '#9AABB6'; ectx.beginPath(); ectx.moveTo(0, y(S.openEar * 0.7)); ectx.lineTo(W, y(S.openEar * 0.7)); ectx.stroke(); ectx.setLineDash([]); }
+  if (S.ears.length < 2) return;
+  const n = 150, dx = W / (n - 1), off = n - S.ears.length;
+  ectx.strokeStyle = '#E3A447'; ectx.lineWidth = 2 * dpr; ectx.lineJoin = 'round'; ectx.beginPath();
+  S.ears.forEach((v, i) => { const x = (off + i) * dx; i ? ectx.lineTo(x, y(v)) : ectx.moveTo(x, y(v)); }); ectx.stroke();
+}
+
+/* ---------- per-frame UI ---------- */
+function onFrame(m){
+  lastFrame = m; draw(m);
+  const hint = $('#hint'); hint.textContent = m.hint || ''; hint.classList.toggle('show', !!m.hint);
+  if (m.face){
+    S.ears.push(m.ear); if (S.ears.length > 150) S.ears.shift(); S.openEar = m.open_ear;
+    $('#ear-now').textContent = m.ear.toFixed(3); $('#ear-open').textContent = m.open_ear ? m.open_ear.toFixed(3) : '–';
+    $('#ear-blinks').textContent = m.blinks; $('#ro-blinks').textContent = m.blinks; $('#ro-iod').textContent = Math.round(m.iod);
+    if (m.crop) $('#crop').src = m.crop;
+  }
+  drawEar();
+  const cap = $('#capture'), ch = $('#challenge');
+  const capturing = m.phase === 'capture' || m.phase === 'computing';
+  if (m.mode === 'enrol' && capturing){
+    cap.classList.add('show');
+    $('#cap-label').textContent = m.phase === 'computing' ? 'Building your protected template…' : 'Look at the camera, eyes open, turn your head slightly';
+    $('#cap-count').textContent = m.phase === 'computing' ? '' : Math.round(m.progress * 20) + ' / 20 frames';
+    $('#cap-bar').style.width = (m.progress * 100) + '%';
+  } else cap.classList.remove('show');
+  if (m.challenge && m.phase === 'capture'){
+    ch.classList.add('show'); const c = m.challenge;
+    $('#ch-text').textContent = 'Blink ' + ['once', 'twice', 'three times'][c.required - 1];
+    const eyes = $('#ch-eyes');
+    if (eyes.children.length !== c.required) eyes.innerHTML = Array.from({length:c.required}, () => '<svg class="eye-glyph" viewBox="0 0 46 28" aria-hidden="true"><path class="lid" d="M3 14C11 4 35 4 43 14C35 24 11 24 3 14Z"/><circle cx="23" cy="14" r="5"/><path class="closed" d="M5 15C13 21 33 21 41 15"/></svg>').join('');
+    [...eyes.children].forEach((e, i) => e.classList.toggle('done', i < c.seen));
+    $('#ch-sec').textContent = Math.ceil(c.remaining);
+    $('#ch-ring').style.strokeDashoffset = 144.5 * (1 - c.remaining / c.window);
+  } else if (m.phase === 'computing' && m.mode !== 'enrol'){
+    $('#ch-text').textContent = 'Checking…';
+  } else ch.classList.remove('show');
+  setSteps(m);
+  if (m.result) onResult(m.result);
+  S.phase = m.phase;
+  lockForm(m.phase === 'capture' || m.phase === 'computing');
+}
+
+function setSteps(m){
+  const order = ['detect', 'align', 'live', 'feat', 'hash', 'match'];
+  let done = [], active = [];
+  if (m.face) done = ['detect', 'align'];
+  if (m.phase === 'capture') active = m.mode === 'enrol' ? ['align'] : ['live'];
+  if (m.phase === 'computing') { done = m.mode === 'enrol' ? ['detect', 'align'] : ['detect', 'align', 'live']; active = ['feat', 'hash']; }
+  if (m.result){ done = m.result.kind === 'enrol' ? ['detect', 'align', 'feat', 'hash'] : order; active = []; }
+  document.querySelectorAll('#steps li').forEach(li => {
+    const s = li.dataset.s; li.className = active.includes(s) ? 'active' : done.includes(s) ? 'done' : '';
+    li.querySelector('.t').textContent = (s === 'live' && m.result && m.result.kind !== 'enrol') ? (m.result.live ? 'passed' : 'failed') : '';
+  });
+}
+
+/* ---------- actions ---------- */
+const NOTES = {
+  enrol: 'Choose a new username and a PIN. 20 frames of your eye region become a 1024-bit code locked with your PIN.',
+  verify: 'Enter your username and PIN, then blink the number of times shown.',
+  revoke: 'Only the owner can revoke: you will verify first. Afterwards, enrol again to issue a new code.'
+};
+document.querySelectorAll('.seg button').forEach(b => b.onclick = () => pickMode(b.dataset.mode));
+function pickMode(mode){
+  if (S.phase === 'capture' || S.phase === 'computing') return;
+  if (!S.camOn){ toast('Turn on the camera first.', true); return; }
+  S.mode = S.mode === mode ? null : mode;
+  document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === S.mode));
+  $('#form').hidden = !S.mode; $('#f-err').classList.remove('show');
+  if (S.mode){ $('#f-note').textContent = NOTES[S.mode]; $('#f-go').textContent = {enrol:'Start enrolment', verify:'Verify me', revoke:'Verify and revoke'}[S.mode]; $('#f-user').focus(); }
+}
+$('#f-cancel').onclick = () => { if (S.phase === 'capture') S.ws.send(JSON.stringify({cmd:'cancel'})); pickMode(S.mode); };
+$('#form').onsubmit = e => {
+  e.preventDefault();
+  const user = $('#f-user').value.trim(), pin = $('#f-pin').value;
+  if (pin.length < 4) return showErr('PIN must be at least 4 characters.');
+  S.pending = {mode:S.mode, user};
+  S.ws.send(JSON.stringify({cmd:S.mode, user, pin}));
+};
+function showErr(t){ const e = $('#f-err'); e.textContent = t; e.classList.add('show'); }
+function onAck(m){
+  if (m.cmd === 'cancel') return;
+  if (m.error) return showErr(m.error);
+  $('#f-err').classList.remove('show'); $('#f-pin').value = '';
+  if (m.cmd === 'revoke') S.revokeFrom = S.pending.user;
+}
+function lockForm(on){ ['#f-user', '#f-pin', '#f-go'].forEach(s => $(s).disabled = on); document.querySelectorAll('.seg button').forEach(b => b.disabled = on); }
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = {e:'enrol', v:'verify', r:'revoke'}[e.key.toLowerCase()];
+  if (k){ e.preventDefault(); if (S.mode !== k) pickMode(k); else $('#f-user').focus(); }
+  if (e.key === 'Escape' && $('#verdict').classList.contains('show')) closeVerdict();
+});
+
+/* ---------- results ---------- */
+const bitsAgree = (a, b) => { let s = 0; for (let i = 0; i < a.length; i += 2){ let x = parseInt(a.substr(i, 2), 16) ^ parseInt(b.substr(i, 2), 16); s += 8 - popcnt(x); } return s; };
+const popcnt = x => { let c = 0; while (x){ c += x & 1; x >>= 1; } return c; };
+function onResult(r){
+  const card = $('#vd-card'), facts = [];
+  let title, sub;
+  if (r.kind === 'enrol'){
+    title = r.ok ? 'Enrolled' : 'Enrolment refused';
+    sub = r.ok ? `${r.user} now has template v${r.version}. Only a 1024-bit code and a random salt were stored.` : r.reason;
+    if (r.ok){ facts.push(['Frames used', r.frames], ['Stored', '128 bytes, no image']); S.last[r.user] = {template:r.template};
+      if (S.revoked[r.user]) { const agree = bitsAgree(S.revoked[r.user], r.template); facts.push(['Bits changed vs revoked code', Math.round((1 - agree / 1024) * 100) + '%']); } }
+  } else {
+    const verb = r.kind === 'revoke' ? (r.ok ? 'Template revoked' : 'Revoke refused') : (r.ok ? 'Access granted' : 'Access denied');
+    title = verb;
+    sub = r.ok ? (r.kind === 'revoke' ? `Identity confirmed. ${r.user}'s code was deleted; enrol again to issue a new one.` : `Welcome, ${r.user}.`) : 'Reason: ' + r.reason + '.';
+    if (r.score != null){
+      const agree = Math.round(r.score * 1024);
+      facts.push(['Match score', r.score.toFixed(3) + ' (needs ' + r.threshold.toFixed(3) + ')'], ['Bits agreeing', agree + ' of 1024']);
+      $('#score-big').textContent = r.score.toFixed(3); $('#score-bits').textContent = agree + ' / 1024 bits agree';
+      const mk = $('#g-mk'); mk.style.display = 'block'; mk.style.left = pct(r.score) + '%'; mk.style.background = r.score >= r.threshold ? 'var(--granted)' : 'var(--denied)';
+      $('#score-sub').textContent = `${r.kind === 'revoke' ? 'Revoke check' : 'Verification'} for ${r.user}`;
+    }
+    if (r.required) facts.push(['Liveness', `${r.blinks} of ${r.required} blinks: ${r.live ? 'passed' : 'failed'}`]);
+    if (r.probe) S.last[r.user] = {template:r.template, probe:r.probe, ok:r.ok, live:r.live};
+    if (r.kind === 'revoke' && r.ok) { S.revoked[r.user] = r.template; }
+  }
+  card.className = 'card ' + (r.ok ? 'ok' : 'no');
+  $('#vd-title').textContent = title; $('#vd-sub').textContent = sub;
+  $('#vd-facts').innerHTML = facts.map(([a, b]) => `<dt>${a}</dt><dd class="num">${esc(String(b))}</dd>`).join('');
+  $('#verdict').classList.add('show'); $('#vd-close').focus();
+  refreshState(); if (r.ok){ S.mode = null; document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', false)); $('#form').hidden = true; }
+}
+$('#vd-close').onclick = closeVerdict;
+function closeVerdict(){ $('#verdict').classList.remove('show'); }
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'}[c]));
+
+/* ---------- vault ---------- */
+async function loadVault(){
+  await refreshState();
+  const ul = $('#user-list');
+  ul.innerHTML = S.users.length ? S.users.map(u => `<li><button data-u="${esc(u.name)}" aria-current="${u.name === S.selected}"><span>${esc(u.name)}</span><span class="v">v${u.version}</span></button></li>`).join('')
+    : '<li class="empty">Nobody is enrolled yet. Use Enrol on the Scanner tab.</li>';
+  ul.querySelectorAll('button').forEach(b => b.onclick = () => { S.selected = b.dataset.u; S.vaultView = 'stored'; loadVault(); });
+  if (S.selected && !S.users.find(u => u.name === S.selected)) S.selected = null;
+  if (!S.selected && S.users[0]) S.selected = S.users[0].name;
+  if (S.selected) showTemplate(S.selected); else { $('#vt-main').hidden = true; $('#vt-toggle').hidden = true; $('#vt-title').textContent = 'Select a person'; }
+}
+async function showTemplate(u){
+  const r = await fetch('/api/template/' + encodeURIComponent(u)).then(r => r.json());
+  $('#vt-title').textContent = u; $('#vt-sub').textContent = `Template v${r.version}, enrolled ${r.enrolled}`;
+  $('#vt-main').hidden = false; $('#vt-toggle').hidden = false;
+  const last = S.last[u] || {}, canMatch = !!(last.probe && last.template === r.template), canRe = !!S.revoked[u];
+  const tg = $('#vt-toggle'); tg.querySelectorAll('button').forEach(b => {
+    b.disabled = (b.dataset.v === 'match' && !canMatch) || (b.dataset.v === 'reissue' && !canRe);
+    b.setAttribute('aria-pressed', b.dataset.v === S.vaultView);
+    b.onclick = () => { S.vaultView = b.dataset.v; showTemplate(u); };
+  });
+  if ((S.vaultView === 'match' && !canMatch) || (S.vaultView === 'reissue' && !canRe)) S.vaultView = 'stored';
+  const bits = hexBits(r.template); let cls, legend, explain;
+  if (S.vaultView === 'match'){
+    const pb = hexBits(last.probe); const same = bits.map((b, i) => b === pb[i]); const n = same.filter(Boolean).length;
+    cls = bits.map((b, i) => same[i] ? 'same' + (b ? ' b1' : '') : 'diff');
+    legend = [['var(--granted)', `Agree (${n})`], ['var(--denied)', `Differ (${1024 - n})`]];
+    const need = Math.ceil(S.threshold * 1024);
+    explain = last.ok ? `The last scan was accepted: its fresh code agrees with the stored one on ${n} of 1024 bits (score ${(n / 1024).toFixed(3)}), above the ${need} needed. Small differences come from lighting and pose.`
+      : `The last attempt was rejected: ${n} of 1024 bits agree (score ${(n / 1024).toFixed(3)}), short of the ${need} needed${last.live === false ? ', and the liveness check failed' : ''}. A wrong PIN or a different person scrambles the code, so only about half the bits agree, like a coin toss.`;
+  } else if (S.vaultView === 'reissue'){
+    const ob = hexBits(S.revoked[u]); const same = bits.map((b, i) => b === ob[i]); const n = same.filter(Boolean).length;
+    cls = bits.map((b, i) => same[i] ? 'same' + (b ? ' b1' : '') : 'diff');
+    legend = [['var(--granted)', `Unchanged (${n})`], ['var(--denied)', `Changed (${1024 - n})`]];
+    explain = `Same eyes, same PIN, new random salt: about half the bits flipped, so the revoked code is useless to anyone who stole it and cannot be linked to the new one.`;
+  } else {
+    cls = bits.map(b => b ? 'b1' : '');
+    legend = [['var(--hazel)', '1'], ['#25323C', '0']];
+    explain = 'This is everything stored about this person: no photo, no eye image, no feature vector. The code is the sign of a random projection keyed by their PIN and salt, so without the PIN it reveals nothing and cannot be reversed into a face.';
+  }
+  $('#bitgrid').innerHTML = cls.map(c => `<i class="${c}"></i>`).join('');
+  $('#vt-legend').innerHTML = legend.map(([c, t]) => `<span style="--c:${c}">${t}</span>`).join('');
+  $('#vt-facts').innerHTML = [['Code', '1024 bits (128 bytes)'], ['Salt', r.salt], ['Version', 'v' + r.version], ['Enrolled', r.enrolled]].map(([a, b]) => `<dt>${a}</dt><dd>${esc(String(b))}</dd>`).join('');
+  $('#vt-explain').textContent = explain;
+}
+const hexBits = h => { const o = []; for (let i = 0; i < h.length; i += 2){ const x = parseInt(h.substr(i, 2), 16); for (let k = 7; k >= 0; k--) o.push((x >> k) & 1); } return o.slice(0, 1024); };
+
+/* ---------- evaluation ---------- */
+let evalLoaded = false;
+async function loadEval(){
+  if (evalLoaded) return; evalLoaded = true;
+  const m = await fetch('/api/metrics').then(r => r.json());
+  const row = (sys, sc) => m.table.find(r => r.system === sys && r.scenario === sc);
+  const p = row('Periocular (Fusion)', 'masked probe'), f = row('Face (Fusion, no mask training)', 'masked probe');
+  const k = [
+    [(p.EER[0] * 100).toFixed(1), '%', 'Periocular error with a mask on'],
+    [(f.EER[0] * 100).toFixed(1), '%', 'Conventional face system with a mask on'],
+    [(m.liveness ? m.liveness.APCER * 100 : 1).toFixed(0), '%', 'Printed-photo attacks that passed the blink check'],
+    [(m.biohash.stolen.EER[0] * 100).toFixed(1), '%', 'Error with protected templates, even with a stolen PIN'],
+  ];
+  $('#kpis').innerHTML = k.map(([v, u, t]) => `<div class="card kpi"><div class="v num">${v}<small>${u}</small></div><p>${t}</p></div>`).join('');
+  const order = ['Periocular (Fusion)', 'Periocular (Fusion, no mask training)', 'Periocular (LBP+HOG)', 'Periocular (DINOv2)', 'Face (Fusion)', 'Face (Fusion, no mask training)', 'Face (LBP+HOG)', 'Face (DINOv2)'];
+  const f1 = v => (v[0] * 100).toFixed(1) + '%';
+  $('#eval-table').innerHTML = '<tr><th>System</th><th class="r">No mask</th><th class="r">With mask</th><th class="r">Change</th></tr>' + order.map(s => {
+    const a = row(s, 'unmasked'), b = row(s, 'masked probe'); if (!a) return '';
+    const d = (b.EER[0] - a.EER[0]) * 100;
+    return `<tr class="${s === 'Periocular (Fusion)' ? 'hl' : ''}"><td>${s === 'Periocular (Fusion)' ? s + ', this system' : s}</td><td class="r num">${f1(a.EER)}</td><td class="r num">${f1(b.EER)}</td><td class="r num">${d >= 0 ? '+' : ''}${d.toFixed(1)}</td></tr>`;
+  }).join('');
+}
+
+/* ---------- audit ---------- */
+const EV = {enrol:['Enrolled', 'ok'], verify:null, revoke:['Revoked', 'info'], enrol_refused:['Enrol refused', 'no'], revoke_refused:['Revoke refused', 'no']};
+async function loadAudit(){
+  const rows = await fetch('/api/audit?n=100').then(r => r.json());
+  $('#audit-table').innerHTML = '<tr><th>Time</th><th>Event</th><th>User</th><th>Details</th></tr>' + (rows.length ? rows.map(e => {
+    let [lab, c] = EV[e.event] || [e.event, ''];
+    if (e.event === 'verify'){ lab = e.accepted ? 'Verified' : 'Verify failed'; c = e.accepted ? 'ok' : 'no'; }
+    const det = e.event === 'verify' ? `score ${e.score.toFixed(3)}, liveness ${e.live ? 'passed' : 'failed'}` : e.reason || (e.version ? 'template v' + e.version : '');
+    return `<tr><td class="num">${esc(e.time)}</td><td><span class="badge ${c}">${lab}</span></td><td>${esc(e.user || '')}</td><td>${esc(det)}</td></tr>`;
+  }).join('') : '<tr><td colspan="4" class="empty">No activity yet.</td></tr>');
+}
+
+refreshState().catch(() => setConn(false));
+window.addEventListener('resize', () => { if (lastFrame) draw(lastFrame); drawEar(); });
+drawEar();
+</script>
+</body>
+</html>

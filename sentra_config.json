@@ -1,0 +1,5 @@
+{
+  "owner_threshold": 0.69,
+  "stranger_threshold": 0.66,
+  "seat_similarity": 0.75
+}
