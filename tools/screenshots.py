@@ -28,22 +28,83 @@ class FakeAuth:
 
 
 def fake_frame(w=640, h=480):
-    """Abstract stand-in for a camera frame (no real face is used in screenshots)."""
+    """A friendly illustrated person as a stand-in camera frame (no real face is used in screenshots)."""
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtGui import QPainterPath, QPen, QRadialGradient
     img = QImage(w, h, QImage.Format.Format_RGB888)
     p = QPainter(img)
-    g = QLinearGradient(0, 0, w, h)
-    g.setColorAt(0, QColor("#1b2330"))
-    g.setColorAt(1, QColor("#0b0e13"))
-    p.fillRect(0, 0, w, h, g)
-    p.setPen(QColor(0, 0, 0, 0))
-    p.setBrush(QColor("#2a3342"))
-    p.drawEllipse(w // 2 - 120, h // 2 - 150, 240, 300)       # head silhouette
-    p.setBrush(QColor("#3a4658"))
-    p.drawEllipse(w // 2 - 80, h // 2 - 50, 50, 22)           # eyes
-    p.drawEllipse(w // 2 + 30, h // 2 - 50, 50, 22)
-    p.setBrush(QColor("#0e1218"))
-    p.drawEllipse(w // 2 - 62, h // 2 - 46, 14, 14)
-    p.drawEllipse(w // 2 + 48, h // 2 - 46, 14, 14)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    wall = QLinearGradient(0, 0, 0, h)
+    wall.setColorAt(0, QColor("#3A4656"))
+    wall.setColorAt(1, QColor("#252D38"))
+    p.fillRect(0, 0, w, h, wall)
+    lamp = QRadialGradient(QPointF(w * 0.82, h * 0.15), w * 0.45)
+    lamp.setColorAt(0, QColor(255, 214, 160, 90))
+    lamp.setColorAt(1, QColor(255, 214, 160, 0))
+    p.fillRect(0, 0, w, h, lamp)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#4E5D70"))                                   # window frame behind
+    p.drawRoundedRect(QRectF(w * 0.06, h * 0.1, w * 0.2, h * 0.36), 8, 8)
+    p.setBrush(QColor("#7FA7C9"))
+    p.drawRoundedRect(QRectF(w * 0.075, h * 0.125, w * 0.17, h * 0.31), 5, 5)
+    cx = w / 2
+    skin, shade = QColor("#E2AE88"), QColor("#C98F6B")
+    # shoulders in a hoodie
+    p.setBrush(QColor("#2F7F74"))
+    p.drawRoundedRect(QRectF(cx - 190, h * 0.76, 380, 260), 120, 120)
+    p.setBrush(QColor("#27695F"))
+    p.drawEllipse(QPointF(cx, h * 0.80), 70, 26)
+    # neck
+    p.setBrush(shade)
+    p.drawRoundedRect(QRectF(cx - 38, h * 0.62, 76, 90), 30, 30)
+    # ears and head
+    p.setBrush(skin)
+    p.drawEllipse(QPointF(cx - 98, h * 0.47), 20, 28)
+    p.drawEllipse(QPointF(cx + 98, h * 0.47), 20, 28)
+    p.drawEllipse(QRectF(cx - 100, h * 0.22, 200, 245))
+    # hair
+    hair = QPainterPath()
+    hair.moveTo(cx - 104, h * 0.47)
+    hair.cubicTo(cx - 118, h * 0.12, cx + 118, h * 0.12, cx + 104, h * 0.47)
+    hair.cubicTo(cx + 96, h * 0.34, cx + 60, h * 0.30, cx + 20, h * 0.31)
+    hair.cubicTo(cx - 30, h * 0.32, cx - 70, h * 0.27, cx - 90, h * 0.38)
+    hair.closeSubpath()
+    p.setBrush(QColor("#3B2A22"))
+    p.drawPath(hair)
+    ey = h * 0.44
+    # brows
+    pen = QPen(QColor("#3B2A22"), 6)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    p.setPen(pen)
+    for sx in (-1, 1):
+        p.drawLine(QPointF(cx + sx * 22, ey - 26), QPointF(cx + sx * 60, ey - 30))
+    p.setPen(Qt.PenStyle.NoPen)
+    # eyes
+    for sx in (-1, 1):
+        ex = cx + sx * 42
+        p.setBrush(QColor("#FBFBF8"))
+        p.drawEllipse(QPointF(ex, ey), 19, 11)
+        p.setBrush(QColor("#5A3B26"))
+        p.drawEllipse(QPointF(ex, ey + 1), 9, 9)
+        p.setBrush(QColor("#1A120D"))
+        p.drawEllipse(QPointF(ex, ey + 1), 4.5, 4.5)
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawEllipse(QPointF(ex + 3, ey - 3), 2.4, 2.4)
+    # cheeks, nose, smile
+    p.setBrush(QColor(232, 120, 110, 70))
+    p.drawEllipse(QPointF(cx - 58, h * 0.55), 18, 10)
+    p.drawEllipse(QPointF(cx + 58, h * 0.55), 18, 10)
+    p.setPen(QPen(shade, 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    nose = QPainterPath()
+    nose.moveTo(cx - 2, ey + 14)
+    nose.cubicTo(cx - 8, ey + 34, cx - 10, ey + 42, cx + 6, ey + 44)
+    p.drawPath(nose)
+    p.setPen(QPen(QColor("#8E4A3C"), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    smile = QPainterPath()
+    smile.moveTo(cx - 30, h * 0.585)
+    smile.cubicTo(cx - 14, h * 0.63, cx + 14, h * 0.63, cx + 30, h * 0.585)
+    p.drawPath(smile)
     p.end()
     return img
 
@@ -107,8 +168,9 @@ def main():
     win.goto("activity"); shot("activity")
     win.goto("settings"); shot("settings")
 
-    win.shield.resize(QSize(1600, 900))
-    win.shield.setGeometry(0, 0, 1600, 900)
+    from PySide6.QtCore import QRect
+    win.shield.center_rect = QRect(0, 0, 1280, 620)                # frame the message in the image itself
+    win.shield.setGeometry(0, 0, 1280, 620)
     win.shield.grab().save(os.path.join(OUT, "shield.png"))
     print("saved shield")
     win.tray.hide()

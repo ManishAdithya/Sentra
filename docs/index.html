@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="img/icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700;800;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <script>
   // Play the intro (main.js) once per browser session, never with reduced motion. ?intro forces it.
   // If main.js never runs, the page is released after 8 s.
@@ -34,8 +34,8 @@
     --bg: #08090C; --surface: #101217; --surface-2: #161920; --surface-3: #1D2129; --border: #242833;
     --text: #F2F4F7; --muted: #8B93A3; --faint: #5A6170;
     --accent: #2FF5B9; --accent-ink: #04140F; --warn: #FFB020; --danger: #FF4D5E;
-    --display: "Inter Tight", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-    --body: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --display: "Bricolage Grotesque", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    --body: "Manrope", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
     --max: 1180px;
   }
   * { box-sizing: border-box; }
@@ -45,7 +45,7 @@
   a { color: inherit; }
   img { max-width: 100%; display: block; }
   .wrap { max-width: var(--max); margin: 0 auto; padding: 0 28px; }
-  .eyebrow { font: 700 13px/1 var(--body); letter-spacing: .2em; text-transform: uppercase; color: var(--accent); }
+  .eyebrow { font: 700 12.5px/1 "JetBrains Mono", ui-monospace, monospace; letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
   h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.025em; }
   h2 { font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; line-height: 1.02; }
   h3 { font-size: 22px; font-weight: 700; line-height: 1.2; }
@@ -126,7 +126,7 @@
   .feat p { margin-top: 10px; color: var(--muted); font-size: 15.5px; }
   .feat.shield { padding: 0; overflow: hidden; display: grid; grid-template-columns: 1fr 1.25fr; align-items: center; grid-column: span 6; }
   .feat.shield .txt { padding: 38px; }
-  .feat.shield img { height: 100%; object-fit: cover; border-left: 1px solid var(--border); }
+  .feat.shield img { width: 100%; height: 100%; object-fit: cover; object-position: center; background: var(--bg); border-left: 1px solid var(--border); }
 
   /* privacy */
   .privacy { display: grid; grid-template-columns: 1.05fr 1fr; gap: 70px; align-items: center; }
@@ -176,6 +176,10 @@
     .download { padding: 36px; }
     .compare { overflow-x: auto; } .compare table { min-width: 720px; }
   }
+
+  .combo { display: inline-flex; align-items: center; gap: .08em; white-space: nowrap; }
+  .winlogo { width: .74em; height: .74em; fill: currentColor; flex: none; margin-right: .04em; }
+  h1 .winlogo { width: .62em; height: .62em; margin-right: .14em; transform: translateY(.01em); }
 
   /* ---------------------------------------------------------- motion */
   @property --ixr { syntax: "<length>"; inherits: false; initial-value: 0px; }
@@ -321,7 +325,7 @@
 <header class="hero">
   <div class="wrap">
     <div class="eyebrow reveal pill"><i></i>Identity-aware screen guard for Windows</div>
-    <h1 class="words">Win+L only works if you remember. <span class="hl">Sentra remembers for you.</span></h1>
+    <h1 class="words" aria-label="Windows+L only works if you remember. Sentra remembers for you."><span class="w combo"><svg class="winlogo" viewBox="0 0 24 24" aria-hidden="true"><rect width="11.3" height="11.3"/><rect x="12.7" width="11.3" height="11.3"/><rect y="12.7" width="11.3" height="11.3"/><rect x="12.7" y="12.7" width="11.3" height="11.3"/></svg>+L</span> only works if you remember. <span class="hl">Sentra remembers for you.</span></h1>
     <p class="lede reveal" style="--d:.45s">Sentra watches the space around your eyes through your webcam. It locks your PC the moment you
       walk away, or the moment someone else sits down. It still works when you're wearing a mask, and everything
       stays on your computer.</p>
@@ -355,7 +359,7 @@
     </div>
     <div class="compare">
       <table>
-        <tr><th></th><th>Win+L</th><th>Screen timeout</th><th>Dynamic Lock</th><th>Presence sensing</th><th>Sentra</th></tr>
+        <tr><th></th><th><span class="combo"><svg class="winlogo" viewBox="0 0 24 24" aria-hidden="true"><rect width="11.3" height="11.3"/><rect x="12.7" width="11.3" height="11.3"/><rect y="12.7" width="11.3" height="11.3"/><rect x="12.7" y="12.7" width="11.3" height="11.3"/></svg>+L</span></th><th>Screen timeout</th><th>Dynamic Lock</th><th>Presence sensing</th><th>Sentra</th></tr>
         <tr><td>Works when you forget</td><td class="n">No</td><td class="p">After minutes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td></tr>
         <tr><td>Knows who is in the chair</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="y">Yes</td></tr>
         <tr><td>Locks out someone who sits down</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="y">~3 s</td></tr>

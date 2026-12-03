@@ -135,7 +135,7 @@ class Shield(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), QColor(T.BG))
         prim = QGuiApplication.primaryScreen().geometry()
-        r = QRect(prim.topLeft() - self.geometry().topLeft(), prim.size())
+        r = getattr(self, "center_rect", None) or QRect(prim.topLeft() - self.geometry().topLeft(), prim.size())
         logo = svg_pixmap("logo.svg", 96)
         p.drawPixmap(r.center().x() - 48, r.center().y() - 170, logo)
         p.setPen(QColor(T.WARN))

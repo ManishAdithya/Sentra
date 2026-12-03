@@ -299,6 +299,8 @@
           frag.append(s)
         })
         n.replaceWith(frag)
+      } else if (n.classList && n.classList.contains('w')) {
+        n.style.setProperty('--wi', wi++)              // already one word, e.g. the Windows+L key combo
       } else split(n)
     })
   }
