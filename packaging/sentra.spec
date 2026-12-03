@@ -26,11 +26,12 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=mp_hidden + ["sentra.app.run", "sklearn.decomposition", "sklearn.discriminant_analysis"],
-    excludes=["tkinter", "matplotlib", "fastapi", "uvicorn", "pytest", "IPython", "pystray",
+    excludes=["tkinter", "fastapi", "uvicorn", "pytest", "IPython", "pystray",
               "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore", "PySide6.QtQuick",
               "PySide6.QtQml", "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization"],
     noarchive=False,
 )
+# (matplotlib stays: mediapipe imports it at load time.)
 # Drop large pieces Sentra never loads: video-file decoding, software OpenGL, Qt Quick/QML/PDF,
 # and Qt's UI translations.
 DROP = ("opencv_videoio_ffmpeg", "opengl32sw.dll", "Qt6Quick", "Qt6Qml", "Qt6Pdf", "Qt6VirtualKeyboard",

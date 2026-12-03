@@ -8,7 +8,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="sentra")
     ap.add_argument("--dry-run", action="store_true", default=None, help="test mode: log locks instead of locking")
     ap.add_argument("--startup", action="store_true", help="launched at sign-in: ask to confirm and start guarding")
+    ap.add_argument("--selftest", metavar="FILE", help=argparse.SUPPRESS)
     args, _ = ap.parse_known_args(argv)
+    if args.selftest:
+        return selftest(args.selftest)
 
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
     if sys.platform == "win32":
@@ -44,6 +47,30 @@ def main(argv=None):
 
     win.show()
     return app.exec()
+
+
+def selftest(out_path):
+    """Load everything a normal start loads (models, landmarker, engine, UI modules) without
+    opening a window or the camera, and write "ok" or the traceback to out_path.
+    Used to check a packaged build: Sentra.exe --selftest result.txt"""
+    import traceback
+    try:
+        from .. import paths
+        import periocular.models as pm
+        pm.MODEL_DIR = paths.MODELS
+        from periocular.system import Embedder, PeriocularAuth, TemplateStore
+        PeriocularAuth(embedder=Embedder(model_dir=paths.MODELS), store=TemplateStore(paths.TEMPLATES))
+        from periocular.detect import Landmarker
+        Landmarker(video=True, num_faces=3, head_pose=True)
+        from periocular.session import Session  # noqa: F401
+        from ..engine import Engine  # noqa: F401
+        from . import motion, pages, window  # noqa: F401
+        result, code = "ok\n", 0
+    except Exception:
+        result, code = traceback.format_exc(), 1
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(result)
+    return code
 
 
 if __name__ == "__main__":
