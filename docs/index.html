@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentra: your screen, guarded by your eyes</title>
+<meta name="description" content="Sentra locks your Windows PC the moment you walk away, or the moment someone else sits down. Eye-region biometrics that work with a mask. Free, on-device.">
+<meta property="og:title" content="Sentra: your screen, guarded by your eyes">
+<meta property="og:description" content="Locks your PC when you leave or someone else sits down. Works with a mask. Runs on your PC only.">
+<meta property="og:image" content="img/home_owner.png">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700;800;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<script>
+  // Play the intro (main.js) once per browser session, never with reduced motion. ?intro forces it.
+  // If main.js never runs, the page is released after 8 s.
+  (function () {
+    try {
+      var force = /[?&]intro(=|&|$)/.test(location.search);
+      var seen = sessionStorage.getItem("sentra-intro");
+      if (force || (!seen && !matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+        var root = document.documentElement;
+        root.classList.add("intro", "intro-hold");
+        setTimeout(function () { root.classList.remove("intro", "intro-hold"); }, 8000);
+      }
+    } catch (e) {}
+  })();
+</script>
+<script src="main.js" defer></script>
+<style>
+  :root {
+    --bg: #08090C; --surface: #101217; --surface-2: #161920; --surface-3: #1D2129; --border: #242833;
+    --text: #F2F4F7; --muted: #8B93A3; --faint: #5A6170;
+    --accent: #2FF5B9; --accent-ink: #04140F; --warn: #FFB020; --danger: #FF4D5E;
+    --display: "Inter Tight", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    --body: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --max: 1180px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 400 17px/1.6 var(--body);
+         -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+  img { max-width: 100%; display: block; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 28px; }
+  .eyebrow { font: 700 13px/1 var(--body); letter-spacing: .2em; text-transform: uppercase; color: var(--accent); }
+  h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.025em; }
+  h2 { font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; line-height: 1.02; }
+  h3 { font-size: 22px; font-weight: 700; line-height: 1.2; }
+  p { margin: 0; }
+  .muted { color: var(--muted); }
+
+  /* nav */
+  nav { position: sticky; top: 0; z-index: 10; background: rgba(8,9,12,.78); backdrop-filter: blur(14px);
+        border-bottom: 1px solid rgba(36,40,51,.6); }
+  nav .wrap { display: flex; align-items: center; gap: 28px; height: 68px; }
+  .brand { display: flex; align-items: center; gap: 11px; text-decoration: none; font: 900 19px var(--display);
+           letter-spacing: .28em; }
+  .brand img { width: 34px; height: 34px; }
+  nav .links { display: flex; gap: 26px; margin-left: auto; }
+  nav .links a { text-decoration: none; color: var(--muted); font-weight: 500; font-size: 15px; }
+  nav .links a:hover { color: var(--text); }
+  .btn { display: inline-flex; align-items: center; gap: 10px; height: 50px; padding: 0 24px; border-radius: 12px;
+         font: 700 16px var(--body); text-decoration: none; border: 1px solid transparent; transition: .15s; cursor: pointer; }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); }
+  .btn.primary:hover { background: #5CF8C9; transform: translateY(-1px); box-shadow: 0 10px 30px -10px rgba(47,245,185,.6); }
+  .btn.ghost { border-color: var(--border); background: var(--surface-2); color: var(--text); }
+  .btn.ghost:hover { border-color: #3A404D; }
+  .btn.sm { height: 40px; padding: 0 16px; font-size: 14px; border-radius: 10px; }
+  .btn svg { width: 18px; height: 18px; }
+
+  /* hero */
+  .hero { position: relative; padding: 96px 0 40px; overflow: hidden; }
+  .hero::before { content: ""; position: absolute; inset: -30% -10% auto; height: 900px; pointer-events: none;
+                  background: radial-gradient(closest-side at 50% 45%, rgba(47,245,185,.16), transparent 70%); }
+  .hero .wrap { position: relative; text-align: center; }
+  .hero h1 { font-size: clamp(46px, 7.4vw, 100px); font-weight: 900; line-height: .94; margin: 22px auto 0; max-width: 1050px; }
+  .hero h1 .hl { color: var(--accent); }
+  .hero .lede { font-size: clamp(18px, 1.6vw, 21px); color: var(--muted); max-width: 680px; margin: 28px auto 0; }
+  .hero .ctas { display: flex; gap: 14px; justify-content: center; margin-top: 38px; flex-wrap: wrap; }
+  .hero .fine { margin-top: 16px; color: var(--faint); font-size: 14px; }
+  .shot { margin: 70px auto 0; max-width: 1040px; border-radius: 18px; padding: 10px; background: linear-gradient(180deg, #1a1e26, #0d0f13);
+          border: 1px solid var(--border); box-shadow: 0 60px 120px -40px rgba(47,245,185,.28), 0 30px 60px -30px #000; }
+  .shot img { border-radius: 12px; }
+
+  /* stats strip */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--border);
+           border: 1px solid var(--border); border-radius: 18px; overflow: hidden; margin: 80px 0 0; }
+  .stat { background: var(--surface); padding: 28px 26px; }
+  .stat b { display: block; font: 800 44px/1 var(--display); letter-spacing: -0.03em; }
+  .stat b em { font-style: normal; color: var(--accent); }
+  .stat span { display: block; margin-top: 10px; color: var(--muted); font-size: 15px; line-height: 1.45; }
+
+  section { padding: 130px 0 0; }
+  .head { max-width: 760px; }
+  .head p { margin-top: 20px; color: var(--muted); font-size: 19px; }
+
+  /* comparison */
+  .compare { margin-top: 48px; border: 1px solid var(--border); border-radius: 18px; overflow: hidden; }
+  .compare table { width: 100%; border-collapse: collapse; font-size: 15.5px; }
+  .compare th, .compare td { padding: 18px 22px; text-align: center; border-bottom: 1px solid var(--border); }
+  .compare th { font: 700 15px var(--display); color: var(--muted); background: var(--surface); }
+  .compare th:last-child { color: var(--accent); }
+  .compare td:first-child, .compare th:first-child { text-align: left; }
+  .compare td:last-child { background: rgba(47,245,185,.05); }
+  .compare tr:last-child td { border-bottom: 0; }
+  .y { color: var(--accent); font-weight: 700; } .n { color: var(--faint); } .p { color: var(--warn); font-weight: 600; }
+
+  /* steps */
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 56px; }
+  .step { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 14px 14px 26px; }
+  .step img { border-radius: 10px; border: 1px solid var(--border); }
+  .step .n { display: inline-block; margin: 22px 12px 10px; font: 800 13px var(--body); letter-spacing: .15em; color: var(--accent); }
+  .step h3, .step p { margin: 0 12px; }
+  .step p { margin-top: 8px; color: var(--muted); font-size: 15.5px; }
+
+  /* features */
+  .features { display: grid; grid-template-columns: repeat(6, 1fr); gap: 22px; margin-top: 56px; }
+  .feat { grid-column: span 2; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 30px; }
+  .feat.wide { grid-column: span 3; }
+  .feat .ico { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; margin-bottom: 22px;
+               background: var(--surface-3); border: 1px solid var(--border); }
+  .feat .ico svg { width: 22px; height: 22px; }
+  .feat p { margin-top: 10px; color: var(--muted); font-size: 15.5px; }
+  .feat.shield { padding: 0; overflow: hidden; display: grid; grid-template-columns: 1fr 1.25fr; align-items: center; grid-column: span 6; }
+  .feat.shield .txt { padding: 38px; }
+  .feat.shield img { height: 100%; object-fit: cover; border-left: 1px solid var(--border); }
+
+  /* privacy */
+  .privacy { display: grid; grid-template-columns: 1.05fr 1fr; gap: 70px; align-items: center; }
+  .grid-card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 30px; }
+  #bits { display: grid; grid-template-columns: repeat(32, 1fr); gap: 3px; }
+  #bits i { aspect-ratio: 1; border-radius: 2px; background: var(--surface-3); }
+  #bits i.on { background: var(--accent); opacity: .5; }
+  #bits i.on.hot { opacity: 1; }
+  .grid-card .cap { margin-top: 18px; display: flex; justify-content: space-between; color: var(--muted); font-size: 14px; }
+  .checks { list-style: none; padding: 0; margin: 30px 0 0; display: grid; gap: 16px; }
+  .checks li { display: grid; grid-template-columns: 26px 1fr; gap: 12px; color: var(--muted); }
+  .checks li b { color: var(--text); font-weight: 600; }
+  .checks svg { width: 22px; height: 22px; margin-top: 2px; }
+
+  /* download */
+  .download { position: relative; overflow: hidden; border-radius: 26px; border: 1px solid var(--border);
+              background: radial-gradient(120% 140% at 85% 0%, rgba(47,245,185,.18), transparent 55%), var(--surface);
+              padding: 64px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 50px; align-items: center; }
+  .download h2 { font-size: clamp(36px, 4.6vw, 60px); }
+  .download .ctas { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
+  .req { display: grid; gap: 14px; }
+  .req div { display: flex; justify-content: space-between; gap: 20px; padding-bottom: 14px; border-bottom: 1px solid var(--border); font-size: 15px; }
+  .req div span:first-child { color: var(--muted); }
+  .install { margin-top: 26px; color: var(--muted); font-size: 14.5px; line-height: 1.6; }
+  .install code { background: var(--surface-3); padding: 2px 6px; border-radius: 6px; color: var(--text); font-size: 13.5px; }
+
+  /* faq */
+  .faq { margin-top: 44px; border-top: 1px solid var(--border); }
+  details { border-bottom: 1px solid var(--border); padding: 24px 0; }
+  summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; gap: 20px;
+            font: 700 20px var(--display); letter-spacing: -0.01em; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; color: var(--accent); font-weight: 400; font-size: 28px; line-height: .8; transition: .2s; }
+  details[open] summary::after { transform: rotate(45deg); }
+  details p { margin-top: 14px; color: var(--muted); max-width: 820px; }
+
+  footer { margin-top: 130px; border-top: 1px solid var(--border); padding: 40px 0 60px; color: var(--faint); font-size: 14px; }
+  footer .wrap { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; align-items: center; }
+  footer a { color: var(--muted); text-decoration: none; } footer a:hover { color: var(--text); }
+
+  @media (max-width: 980px) {
+    nav .links { display: none; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .steps, .privacy, .download { grid-template-columns: 1fr; }
+    .features { grid-template-columns: 1fr; } .feat, .feat.wide, .feat.shield { grid-column: auto; }
+    .feat.shield { grid-template-columns: 1fr; } .feat.shield img { border-left: 0; border-top: 1px solid var(--border); }
+    .download { padding: 36px; }
+    .compare { overflow-x: auto; } .compare table { min-width: 720px; }
+  }
+
+  /* ---------------------------------------------------------- motion */
+  @property --ixr { syntax: "<length>"; inherits: false; initial-value: 0px; }
+  .ix { display: none; }
+  html.intro { overflow: hidden; }
+  html.intro .ix { display: block; position: fixed; inset: 0; z-index: 1000; overflow: hidden;
+    background: radial-gradient(40% 55% at 50% 50%, rgba(47,245,185,.10), transparent 70%),
+                radial-gradient(30% 40% at 85% 10%, rgba(47,245,185,.06), transparent 70%), var(--bg);
+    -webkit-mask: radial-gradient(circle at 50% 50%, transparent var(--ixr), #000 calc(var(--ixr) + 1px));
+    mask: radial-gradient(circle at 50% 50%, transparent var(--ixr), #000 calc(var(--ixr) + 1px)); }
+  html.intro .ix::before { content: ""; position: absolute; inset: 0; opacity: .5;
+    background-image: linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+    background-size: 56px 56px; -webkit-mask: radial-gradient(closest-side, #000, transparent); mask: radial-gradient(closest-side, #000, transparent); }
+  .ix-stage { position: absolute; left: 50%; top: 50%; width: 1600px; height: 900px; transform-origin: 0 0; }
+  .ix-stage > * { position: absolute; left: 0; top: 0; }
+  .ix-scan { width: 4px; margin-left: -2px; border-radius: 4px; background: var(--accent);
+    box-shadow: 0 0 24px 6px rgba(47,245,185,.75), -80px 0 80px 10px rgba(47,245,185,.12); opacity: 0; }
+  .ix-tag { display: flex; align-items: center; gap: 16px; white-space: nowrap; font: 700 26px "JetBrains Mono", ui-monospace, monospace;
+    letter-spacing: .14em; color: var(--muted); opacity: 0; }
+  .ix-tag i { width: 14px; height: 14px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 16px var(--warn); }
+  .ix-tag b { color: var(--text); min-width: 3ch; }
+  .ix-tag.ok i { background: var(--accent); box-shadow: 0 0 16px var(--accent); }
+  .ix-tag.ok b { color: var(--accent); }
+  .ix-bits { opacity: 0; }
+  .ix-ring { border-radius: 50%; border: 3px solid var(--accent); box-shadow: 0 0 40px rgba(47,245,185,.5), inset 0 0 40px rgba(47,245,185,.25); opacity: 0; }
+  .ix-word { display: flex; translate: -50% -50%; font: 900 150px/1 var(--display); letter-spacing: .26em; padding-left: .26em; color: var(--text);
+    text-shadow: 0 0 60px rgba(47,245,185,.35); }
+  .ix-word i { font-style: normal; display: inline-block; opacity: 0; }
+  .ix-sub { white-space: nowrap; font: 500 30px var(--body); color: var(--muted); opacity: 0; translate: -50% 0; }
+  .ix-core { width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 50%; background: var(--accent);
+    box-shadow: 0 0 60px 20px rgba(47,245,185,.75); opacity: 0; }
+  .ix-skip { position: absolute; right: 22px; bottom: 20px; z-index: 2; font: 600 14px var(--body); color: var(--muted);
+    background: rgba(16,18,23,.85); border: 1px solid var(--border); padding: 8px 14px; border-radius: 10px; cursor: pointer; }
+  .ix-skip:hover { color: var(--text); border-color: var(--accent); }
+
+  .reveal { opacity: 0; transform: translateY(28px); transition: opacity .8s cubic-bezier(.2,.8,.2,1), transform .8s cubic-bezier(.2,.8,.2,1);
+    transition-delay: var(--d, 0s); }
+  .reveal.in { opacity: 1; transform: none; }
+  .fade { opacity: 0; transition: opacity 1.1s ease .85s; }
+  html:not(.intro-hold) .fade { opacity: 1; }
+  html.intro-hold .hero .reveal { opacity: 0; transform: translateY(28px); }
+  .words .w { display: inline-block; opacity: 0; transform: translateY(.45em) rotate(2deg); filter: blur(8px);
+    transition: opacity .7s cubic-bezier(.2,.8,.2,1), transform .7s cubic-bezier(.2,.8,.2,1), filter .7s;
+    transition-delay: calc(.12s + var(--wi) * .045s); }
+  html:not(.intro-hold) .words .w { opacity: 1; transform: none; filter: none; }
+  .hero h1 .hl .w { background: linear-gradient(90deg, var(--accent), #8BFFE0 60%, var(--accent));
+    -webkit-background-clip: text; background-clip: text; color: transparent; background-size: 200% 100%; animation: sheen 6s linear infinite; }
+  @keyframes sheen { to { background-position: -200% 0; } }
+
+  .pill { display: inline-flex; align-items: center; gap: 10px; padding: 9px 16px; border-radius: 999px;
+    background: rgba(47,245,185,.07); border: 1px solid rgba(47,245,185,.25); letter-spacing: .14em; font-size: 12px; }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 rgba(47,245,185,.6); animation: ping 2s infinite; }
+  @keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(47,245,185,.6); } 80%, 100% { box-shadow: 0 0 0 10px rgba(47,245,185,0); } }
+
+  .hero::before { animation: breathe 9s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: .65; transform: scale(1.08); } }
+  .hero::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .55;
+    background-image: linear-gradient(rgba(255,255,255,.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.03) 1px, transparent 1px);
+    background-size: 64px 64px; -webkit-mask: radial-gradient(60% 50% at 50% 30%, #000, transparent); mask: radial-gradient(60% 50% at 50% 30%, #000, transparent); }
+  .hero .wrap { z-index: 1; }
+
+  .shot { position: relative; transform-origin: 50% 0; will-change: transform; }
+  .scanline { position: absolute; left: 10px; right: 10px; top: 10px; height: 2px; z-index: 2; pointer-events: none; opacity: 0;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent); box-shadow: 0 0 22px 4px rgba(47,245,185,.5); }
+  html:not(.intro-hold) .scanline { animation: sweep 2.4s cubic-bezier(.7,0,.3,1) 1.3s 1 both; }
+  @keyframes sweep { 0% { top: 10px; opacity: 0; } 10%, 85% { opacity: 1; } 100% { top: calc(100% - 12px); opacity: 0; } }
+
+  nav { transition: background .3s, border-color .3s, box-shadow .3s; background: rgba(8,9,12,.4); border-bottom-color: transparent; }
+  nav.scrolled { background: rgba(8,9,12,.82); border-bottom-color: rgba(36,40,51,.8); box-shadow: 0 10px 30px -20px #000; }
+  nav .links a { position: relative; transition: color .2s; }
+  nav .links a::after { content: ""; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; border-radius: 2px; background: var(--accent);
+    transform: scaleX(0); transition: transform .25s cubic-bezier(.2,.8,.2,1); }
+  nav .links a:hover::after { transform: scaleX(1); }
+  .brand img { transition: transform .5s cubic-bezier(.3,1.5,.5,1); }
+  .brand:hover img { transform: rotate(-8deg) scale(1.08); }
+
+  .btn { position: relative; overflow: hidden; transition: transform .2s, box-shadow .2s, background .2s, border-color .2s; }
+  .btn.primary::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.55) 50%, transparent 70%);
+    transform: translateX(-120%); }
+  .btn.primary:hover::after { transform: translateX(120%); transition: transform .7s ease; }
+  .btn:active { transform: translateY(1px) scale(.98); }
+  .btn svg { transition: transform .25s; }
+  .btn.primary:hover svg { transform: translateY(2px); }
+
+  .feat, .step, .stat, .grid-card { position: relative; isolation: isolate;
+    transition: opacity .8s cubic-bezier(.2,.8,.2,1), transform .7s cubic-bezier(.2,.8,.2,1), border-color .3s, box-shadow .35s; transition-delay: var(--d, 0s); }
+  .feat::before, .step::before, .stat::before, .grid-card::before { content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: -1; opacity: 0;
+    transition: opacity .3s; background: radial-gradient(380px circle at var(--mx, 50%) var(--my, 50%), rgba(47,245,185,.10), transparent 60%); }
+  .feat:hover::before, .step:hover::before, .stat:hover::before, .grid-card:hover::before { opacity: 1; }
+  .feat:hover, .step:hover { border-color: #33503F; transform: translateY(-4px); box-shadow: 0 24px 50px -30px rgba(47,245,185,.35); }
+  .reveal.in.feat:hover, .reveal.in.step:hover { transform: translateY(-4px); }
+  .feat .ico { transition: transform .45s cubic-bezier(.3,1.5,.5,1), background .3s; }
+  .feat:hover .ico { transform: scale(1.12) rotate(-6deg); background: #222833; }
+  .step img, .feat.shield img { transition: transform .6s cubic-bezier(.2,.8,.2,1); }
+  .step { overflow: hidden; }
+  .step:hover img { transform: scale(1.025); }
+  .stat b em { display: inline-block; }
+  .stat b .num { display: inline; margin: 0; color: inherit; font-size: inherit; }
+
+  .compare td:last-child { transition: background .5s, box-shadow .5s; }
+  .compare td.lit { background: rgba(47,245,185,.11); box-shadow: inset 3px 0 0 var(--accent); }
+  .compare td:last-child.y { opacity: .25; transform: scale(.8); transition: opacity .4s, transform .5s cubic-bezier(.3,1.5,.5,1), background .5s, box-shadow .5s; }
+  .compare td.lit.y { opacity: 1; transform: none; }
+  .compare tr { transition: background .2s; }
+  .compare tr:hover td { background: rgba(255,255,255,.02); }
+  .compare tr:hover td.lit { background: rgba(47,245,185,.16); }
+
+  #bits i { transform: scale(0); transition: transform .5s cubic-bezier(.3,1.5,.5,1) var(--bd), opacity .4s; }
+  .grid-card.in #bits i { transform: none; }
+
+  details summary { transition: color .2s; }
+  details summary:hover { color: var(--accent); }
+  details[open] p { animation: drop .45s cubic-bezier(.2,.8,.2,1); }
+  @keyframes drop { from { opacity: 0; transform: translateY(-8px); } }
+
+  .download::after { content: ""; position: absolute; width: 520px; height: 520px; right: -160px; top: -220px; border-radius: 50%; pointer-events: none;
+    border: 1px solid rgba(47,245,185,.18); box-shadow: 0 0 0 60px rgba(47,245,185,.03), 0 0 0 130px rgba(47,245,185,.02); animation: spin 40s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .reveal, .fade, .words .w, #bits i { opacity: 1; transform: none; filter: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="ix" id="intro">
+  <div class="ix-stage" id="ix-stage" aria-hidden="true"></div>
+  <button class="ix-skip" type="button">Skip intro</button>
+</div>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#"><img src="logo.svg" alt="">SENTRA</a>
+    <div class="links">
+      <a href="#why">Why Sentra</a><a href="#how">How it works</a><a href="#privacy">Privacy</a><a href="#faq">FAQ</a>
+    </div>
+    <a class="btn primary sm" href="#download">Download</a>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="eyebrow reveal pill"><i></i>Identity-aware screen guard for Windows</div>
+    <h1 class="words">Win+L only works if you remember. <span class="hl">Sentra remembers for you.</span></h1>
+    <p class="lede reveal" style="--d:.45s">Sentra watches the space around your eyes through your webcam. It locks your PC the moment you
+      walk away, or the moment someone else sits down. It still works when you're wearing a mask, and everything
+      stays on your computer.</p>
+    <div class="ctas reveal" style="--d:.6s">
+      <a class="btn primary" href="#download">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
+        Download for Windows</a>
+      <a class="btn ghost" href="https://github.com/ManishAdithya/sentra">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.17.08 1.78 1.2 1.78 1.2 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+        Source on GitHub</a>
+    </div>
+    <p class="fine reveal" style="--d:.7s">Free · Windows 10 and 11 · Any webcam · No account, no cloud</p>
+    <div class="shot fade"><div class="scanline"></div><img src="img/home_owner.png" alt="Sentra's Guard screen: a green eye orb reading YOU, a 0.79 match score, and a live view showing only the eye band"></div>
+
+    <div class="stats">
+      <div class="stat"><b data-to="3">~<span class="num">3</span><em>s</em></b><span>to lock out someone who sits in your chair</span></div>
+      <div class="stat"><b data-to="10"><span class="num">10</span><em>s</em></b><span>after you walk away, adjustable from 5 to 60</span></div>
+      <div class="stat"><b data-to="12.4"><span class="num">12.4</span><em>%</em></b><span>error rate with a mask on, vs 29.9% for a face-only model</span></div>
+      <div class="stat"><b data-to="0"><span class="num">0</span></b><span>photos stored. Only a 1024-bit code you can revoke</span></div>
+    </div>
+  </div>
+</header>
+
+<section id="why">
+  <div class="wrap">
+    <div class="head">
+      <div class="eyebrow">Why Sentra</div>
+      <h2 style="margin-top:16px">Other tools check whether someone is there. Sentra checks who.</h2>
+      <p>Windows can lock itself when your phone leaves Bluetooth range or a presence sensor sees an empty chair.
+        None of that helps when a colleague sits down at your unlocked desk while your phone is still lying on it.</p>
+    </div>
+    <div class="compare">
+      <table>
+        <tr><th></th><th>Win+L</th><th>Screen timeout</th><th>Dynamic Lock</th><th>Presence sensing</th><th>Sentra</th></tr>
+        <tr><td>Works when you forget</td><td class="n">No</td><td class="p">After minutes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td></tr>
+        <tr><td>Knows who is in the chair</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="y">Yes</td></tr>
+        <tr><td>Locks out someone who sits down</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="y">~3 s</td></tr>
+        <tr><td>Hides your screen from onlookers</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="p">Some laptops</td><td class="y">Yes</td></tr>
+        <tr><td>Needs special hardware</td><td class="y">No</td><td class="y">No</td><td class="p">Paired phone</td><td class="p">Presence sensor</td><td class="y">Any webcam</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <div class="head">
+      <div class="eyebrow">How it works</div>
+      <h2 style="margin-top:16px">Set up once. Then forget about it.</h2>
+    </div>
+    <div class="steps">
+      <div class="step"><img src="img/enrol.png" alt="Enrolment screen capturing the eye region"><span class="n">01 · ENROL</span>
+        <h3>Teach it your eyes</h3><p>Pick a PIN and look at the camera for a few seconds. Sentra captures 20 views of your eye region, not your whole face.</p></div>
+      <div class="step"><img src="img/blink.png" alt="Liveness check asking the user to blink twice"><span class="n">02 · CONFIRM</span>
+        <h3>Prove you're live</h3><p>To start guarding, enter your PIN and blink the number of times shown. A printed photo or a phone screen can't do that.</p></div>
+      <div class="step"><img src="img/home_stranger.png" alt="Guard screen in red: someone else detected"><span class="n">03 · GUARD</span>
+        <h3>Walk away freely</h3><p>Sentra runs in the tray. If you leave, or the face in your chair isn't yours, Windows locks. Unlock as usual and it carries on.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="head">
+      <div class="eyebrow">Built for real desks</div>
+      <h2 style="margin-top:16px">Strict with strangers. Relaxed with you.</h2>
+    </div>
+    <div class="features">
+      <div class="feat"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="#2FF5B9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></div>
+        <h3>Walk-away lock</h3><p>When the chair is empty for 10 seconds, Windows locks. A seat check tells "head down" apart from "gone".</p></div>
+      <div class="feat"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="#FF4D5E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6M3 3l18 18"/></svg></div>
+        <h3>Stranger lock</h3><p>If the person at your screen isn't you, Sentra locks within about 3 seconds, before they get anywhere.</p></div>
+      <div class="feat"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="#FFB020" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg></div>
+        <h3>Phone-friendly</h3><p>Looking down at your phone isn't treated as leaving. Sentra uses head pose to skip frames it can't judge fairly.</p></div>
+      <div class="feat wide"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="#2FF5B9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></div>
+        <h3>Works with a mask</h3><p>It reads the eyes, eyelids, brows and the skin around them. Covering the lower face barely changes its accuracy, unlike face recognition trained without masks.</p></div>
+      <div class="feat wide"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="#2FF5B9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 6v6l4 2"/></svg></div>
+        <h3>Light on your PC</h3><p>Sentra checks 4 frames a second on the CPU and releases the camera whenever Windows is locked or guarding is paused.</p></div>
+      <div class="feat shield">
+        <div class="txt"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="#FFB020" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg></div>
+          <h3>Privacy shield</h3><p>If someone appears behind you, Sentra covers the screen until they step away. Click anywhere to dismiss it when it's someone you trust.</p></div>
+        <img src="img/shield.png" alt="Full-screen privacy shield: Someone's looking over your shoulder.">
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="privacy">
+  <div class="wrap privacy">
+    <div>
+      <div class="eyebrow">Privacy by design</div>
+      <h2 style="margin-top:16px">Your eyes never leave your PC.</h2>
+      <ul class="checks">
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="#2FF5B9" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>
+          <span><b>No photos, ever.</b> Sentra keeps a scrambled 1024-bit code (a BioHash), not an image or a face embedding.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="#2FF5B9" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>
+          <span><b>Revocable.</b> The code is derived from your PIN. Re-enrol with a new PIN and the old code becomes useless, and can't be linked to the new one.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="#2FF5B9" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>
+          <span><b>Offline.</b> No account, no server, no telemetry. The camera feed is processed in memory and thrown away.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="#2FF5B9" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>
+          <span><b>Open source.</b> Every line is on GitHub, including the evaluation that produced the numbers on this page.</span></li>
+      </ul>
+    </div>
+    <div class="grid-card">
+      <div id="bits" aria-label="Illustration of a 1024-bit template"></div>
+      <div class="cap"><span>What Sentra stores about you</span><span style="color:var(--text);font-weight:600">1024 bits</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="download">
+  <div class="wrap">
+    <div class="download">
+      <div>
+        <div class="eyebrow">Download</div>
+        <h2 style="margin-top:16px">Guard your screen in two minutes.</h2>
+        <div class="ctas">
+          <a class="btn primary" href="https://github.com/ManishAdithya/sentra/releases/latest/download/Sentra-Windows-x64.zip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
+            Download Sentra for Windows</a>
+          <a class="btn ghost" href="https://github.com/ManishAdithya/sentra/releases">All releases</a>
+        </div>
+        <p class="install">Unzip it, open the <code>Sentra</code> folder and run <code>Sentra.exe</code>. Windows may show
+          "Windows protected your PC" because the app isn't code-signed yet. Click <b>More info → Run anyway</b>.</p>
+      </div>
+      <div class="req">
+        <div><span>System</span><span>Windows 10 / 11, 64-bit</span></div>
+        <div><span>Camera</span><span>Any built-in or USB webcam</span></div>
+        <div><span>Processor</span><span>Any recent CPU, no GPU needed</span></div>
+        <div><span>Download</span><span>About 250 MB (zip)</span></div>
+        <div><span>Account</span><span>None</span></div>
+        <div><span>Price</span><span>Free</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <div class="head"><div class="eyebrow">FAQ</div><h2 style="margin-top:16px">Questions, answered.</h2></div>
+    <div class="faq">
+      <details><summary>Does Sentra replace Windows Hello or my password?</summary>
+        <p>No. Sentra only <em>locks</em> your PC. You unlock it the usual way, with your PIN, password or Windows Hello. Sentra
+          adds the part Windows doesn't do: noticing that you've gone, or that the person in your chair isn't you.</p></details>
+      <details><summary>Will it lock me out while I'm sitting right here?</summary>
+        <p>It's tuned not to. Frames where you look down at your phone or turn away are skipped rather than scored, and the seat
+          still counts as occupied while you're in it. If something does trip it, unlock as usual. You can also pause guarding from the tray.</p></details>
+      <details><summary>Can someone fool it with a photo of me?</summary>
+        <p>To start guarding you have to blink a random number of times on request, which a printed photo or a phone screen
+          can't do. In a test of 100 simulated photo attacks, one passed the blink check. While guarding, a face that doesn't match
+          yours is locked out within seconds.</p></details>
+      <details><summary>Does it send video anywhere?</summary>
+        <p>No. Everything runs locally on your CPU. Sentra has no network features. The only thing written to disk is your 1024-bit
+          code and a local activity log.</p></details>
+      <details><summary>How accurate is it?</summary>
+        <p>On the public LFW benchmark the eye-region model has an equal error rate of about 12%, with or without a mask. At your own
+          desk it does much better, because Sentra averages several frames and compares you only with yourself. In live tests the
+          owner scored 0.68 to 0.84 and another person 0.55 to 0.64, a clear gap.</p></details>
+      <details><summary>Where did Sentra come from?</summary>
+        <p>It started as a periocular (eye-region) biometrics course project, and grew into a tool that solves a real everyday problem.
+          The research code, evaluation and figures are all in the repository.</p></details>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#" style="font-size:15px"><img src="logo.svg" alt="" style="width:26px;height:26px">SENTRA</a>
+    <span>Made by <a href="https://github.com/ManishAdithya">ManishAdithya</a> · <a href="https://github.com/ManishAdithya/sentra">Source on GitHub</a></span>
+  </div>
+</footer>
+
+</body>
+</html>

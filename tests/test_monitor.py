@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from sentra.config import Config
 from sentra.monitor import Observation, PresenceMonitor, State
 
-CFG = Config(fps=4, away_s=10, stranger_s=3, unverified_s=45, onlooker_s=1.5, onlooker_clear_s=1.0)
+CFG = Config(fps=4, owner_threshold=0.69, stranger_threshold=0.60, away_s=10, stranger_s=3, unverified_s=45, onlooker_s=1.5, onlooker_clear_s=1.0)
 OWNER, STRANGER, MID = 0.80, 0.50, 0.65
 
 

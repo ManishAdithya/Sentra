@@ -168,29 +168,38 @@ when you wear a mask.
 
 You unlock with Windows' own PIN or Windows Hello as usual. Sentra only locks.
 
+**Download:** the Windows app is on the [Releases page](https://github.com/ManishAdithya/sentra/releases),
+and the product site lives in `docs/` (served by GitHub Pages).
+
+**Run from source:**
+
 ```bash
-python server.py                                   # 1. enrol yourself once in the web console
-python -m sentra --user <name> --dry-run --debug   # 2. tune: logs "would lock" instead of locking
-python -m sentra --user <name>                     # 3. guard for real (tray icon: Lock now / Pause / Quit)
+python -m sentra             # the desktop app: onboarding, enrolment, guarding, activity, settings
+python -m sentra --dry-run   # test mode: logs "would lock" instead of locking
 ```
 
-At start you prove it's you once: your PIN, the blink challenge and a periocular match. Sentra then
-keeps only the BioHash projection derived from your PIN, never the PIN itself. Each score averages
-the last `window` frames. The window is cleared whenever the face leaves, so a newcomer never
-inherits your score. Every lock is written to `db/audit_log.jsonl` (`sentra_lock`, with reason and
-score).
+Double-clicking `Sentra.pyw` does the same without a console window. The app walks you through
+creating a profile: a name, a PIN, and 20 camera views of your eye region. To start guarding you
+confirm it's you with your PIN, a random blink challenge and a periocular match. Sentra then keeps
+only the BioHash projection derived from your PIN, never the PIN itself. Each score averages the
+last `window` frames, and the window is cleared whenever the face leaves, so a newcomer never
+inherits your score. Every lock is written to `db/audit_log.jsonl` and shown on the Activity screen.
 
-To change the thresholds and timers, create `sentra_config.json`, for example
-`{"away_s": 20, "stranger_threshold": 0.62}`. All options and their defaults are in
-`sentra/config.py`. Use `--debug` to watch your own scores before tightening anything. In `--dry-run`
-mode every analysed frame is also appended to `db/sentra_trace.csv` (time, state, score, onlookers,
-head pitch/yaw, seat similarity, actions), so you can see your own score range and pick thresholds from data.
+Settings in the app cover the common options: lock delay, stranger sensitivity, privacy shield,
+start with Windows, test mode and camera. Everything else is in `sentra/config.py` and can be
+overridden in `sentra_config.json`. In test mode every analysed frame is also appended to
+`db/sentra_trace.csv` (time, state, score, onlookers, head pitch/yaw, seat similarity, actions), so
+you can see your own score range and pick thresholds from data. In the installed app, settings and
+data live in `%LOCALAPPDATA%\Sentra`.
 
 ```
-sentra/monitor.py   presence state machine (pure logic, unit-tested in tests/test_monitor.py)
-sentra/scorer.py    sliding-window owner score under the owner's BioHash key
-sentra/engine.py    camera loop: faces -> score -> monitor -> lock / shield; pauses while Windows is locked
-sentra/arming.py    one-time verification at start (reuses periocular/session.py)
-sentra/ui.py        tray icon (pystray) and privacy shield (tkinter)
-sentra/winapi.py    LockWorkStation and lock-state detection
+sentra/monitor.py      presence state machine (pure logic, unit-tested in tests/test_monitor.py)
+sentra/scorer.py       sliding-window owner score under the owner's BioHash key
+sentra/engine.py       camera loop: faces -> score -> monitor -> lock / shield; pauses while Windows is locked
+sentra/app/            desktop app (PySide6): window and tray, pages, custom widgets, camera workers
+sentra/winapi.py       LockWorkStation and lock-state detection
+sentra/autostart.py    "Start with Windows" (per-user Run key)
+packaging/sentra.spec  PyInstaller build:  pyinstaller packaging/sentra.spec  ->  dist/Sentra/Sentra.exe
+tools/screenshots.py   renders every screen to PNG (used by the website)
+docs/                  product website
 ```

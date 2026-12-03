@@ -1,14 +1,15 @@
-"""Sentra settings. Defaults live here; override any of them in sentra_config.json at the repo root."""
+"""Sentra settings. Defaults live here; the app (or you) can override any of them in
+sentra_config.json (repo root from source, %LOCALAPPDATA%\Sentra when installed)."""
 import json
 import os
 from dataclasses import asdict, dataclass, fields
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-DEFAULT_PATH = os.path.join(ROOT, "sentra_config.json")
+from .paths import CONFIG as DEFAULT_PATH
 
 
 @dataclass
 class Config:
+    user: str = ""                   # the enrolled owner this PC is guarded for
     camera: int = 0
     fps: float = 4.0                 # frames analysed per second (CPU cost scales with this)
     max_faces: int = 3               # faces tracked at once (owner + onlookers)
@@ -17,12 +18,12 @@ class Config:
     window: int = 6                  # embeddings averaged per score (sliding window)
     min_window: int = 3              # need at least this many before a score is reported
     owner_threshold: float = 0.69    # smoothed score >= this -> owner confirmed
-    stranger_threshold: float = 0.60  # smoothed score < this -> looks like someone else
+    stranger_threshold: float = 0.66  # smoothed score < this -> looks like someone else (tuned on live traces)
     min_iod_px: float = 45.0         # inter-ocular distance needed to score a face (closeness)
     onlooker_min_iod_px: float = 25.0  # smaller faces (far background) are ignored as onlookers
     max_pitch_dev: float = 20.0      # degrees of nodding away from the owner's usual pose that still get scored
     max_yaw_dev: float = 25.0        # degrees of turning away that still get scored
-    seat_similarity: float = 0.5     # face lost but seat still looks like it did with the owner -> occupied
+    seat_similarity: float = 0.75    # face lost but seat still looks like it did with the owner -> occupied
 
     # timers, in seconds
     away_s: float = 10.0             # no face and an empty-looking seat this long -> lock
@@ -31,6 +32,7 @@ class Config:
     onlooker_s: float = 1.5          # second face this long -> privacy shield
     onlooker_clear_s: float = 1.0    # second face gone this long -> shield off
     shield_snooze_s: float = 60.0    # clicking the shield hides it for this long
+    shield_enabled: bool = True      # show the privacy shield when someone looks over your shoulder
 
     dry_run: bool = False            # log locks instead of locking (for tuning)
 
@@ -47,3 +49,11 @@ class Config:
 
     def to_dict(self):
         return asdict(self)
+
+    def save(self, path=DEFAULT_PATH):
+        """Write only the values that differ from the defaults, so future default changes apply."""
+        default = Config()
+        diff = {k: v for k, v in asdict(self).items() if getattr(default, k) != v}
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(diff, f, indent=2)

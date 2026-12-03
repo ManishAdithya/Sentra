@@ -36,6 +36,7 @@ class Engine:
         self.locked_at, self.saw_locked = 0.0, False
         self.commands = queue.Queue()
         self.debug_frame = None               # latest annotated frame for --debug
+        self.preview = None                   # (clean frame, closest face landmarks) for the app
         self.pose = None                      # (pitch, yaw) of the closest face
         self.owner_poses = deque(maxlen=200)  # head poses on confirmed-owner frames
         self.seat = None                      # (x0, y0, x1, y1) px: owner's head + shoulders area
@@ -263,6 +264,7 @@ class Engine:
         return None
 
     def _debug(self, frame, faces, score):
+        self.preview = (frame, faces[0] if faces else None)
         img = frame.copy()
         for i, f in enumerate(faces):
             x0, y0 = f.min(0).astype(int)
