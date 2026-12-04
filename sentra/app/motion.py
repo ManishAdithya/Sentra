@@ -498,7 +498,8 @@ class Curtain(QWidget):
 # ---------------------------------------------------------------- launch intro
 class Intro(QWidget):
     """The launch intro, in the website's words: an eye draws itself, gets read by a scan line,
-    blinks to show it's live, then shrinks into the SENTRA wordmark while the models load."""
+    blinks to show it's live, then the brackets close in and it settles into the Sentra logo
+    above the wordmark while the models load."""
     LENGTH = 3.4                                             # seconds before the app may move on
 
     def __init__(self):
@@ -539,6 +540,12 @@ class Intro(QWidget):
             out.lineTo(path.pointAtPercent(i / n))
         return out
 
+    def _logo(self, size):
+        if getattr(self, "_logo_pm", None) is None or self._logo_size != size:
+            from .widgets import svg_pixmap
+            self._logo_pm, self._logo_size = svg_pixmap("logo.svg", size), size
+        return self._logo_pm
+
     def paintEvent(self, _):
         t = self.elapsed()
         p = QPainter(self)
@@ -558,10 +565,16 @@ class Intro(QWidget):
         glow.setColorAt(1, T.qc(T.ACCENT, 0))
         p.fillRect(self.rect(), glow)
 
+        # the eye hands over to the logo: it fades as the logo settles in the same spot
+        LOGO = 120
+        logo_k = out_cubic((t - 2.7) / 0.35)
+        eye_a = 1 - out_cubic((t - 2.55) / 0.3)
+
         # blink: squash the eye vertically for a moment
         b = clamp((t - 1.95) / 0.3)
         squash = 1 - 0.94 * math.sin(math.pi * b) if 0 < b < 1 else 1.0
         p.save()
+        p.setOpacity(eye_a)
         p.translate(cx, cy)
         p.scale(1, squash)
         p.translate(-cx, -cy)
@@ -618,19 +631,34 @@ class Intro(QWidget):
                 p.drawEllipse(pt, 4 * k, 4 * k)
         p.restore()
 
-        # corner brackets fly in, then leave as the eye shrinks
+        # corner brackets fly in around the eye, then close in to become the logo's brackets
         bk = out_back((t - 0.95) / 0.45)
-        bfade = 1 - clamp((t - 2.3) / 0.25)
+        bfade = 1 - logo_k
         if bk > 0 and bfade > 0:
-            bw, bh = ew / 2 + 50, eh / 2 + 46
-            pen = QPen(T.qc(T.TEXT, int(230 * bfade)), 3)
+            half = LOGO * 21 / 64                               # where the logo's brackets sit
+            lerp = lambda a, b: a + (b - a) * shrink
+            bw, bh = lerp(ew / 2 + 50, half), lerp(eh / 2 + 46, half)
+            arm = lerp(34, LOGO * 11 / 64)
+            col = mix(T.TEXT, T.ACCENT, shrink)
+            col.setAlpha(int(230 * bfade))
+            pen = QPen(col, lerp(3, LOGO * 4.2 / 64))
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             p.setPen(pen)
             for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
                 off = (1 - bk) * 50
                 x, y = cx + sx * (bw + off), cy + sy * (bh + off)
-                p.drawLine(QPointF(x, y), QPointF(x - sx * 34, y))
-                p.drawLine(QPointF(x, y), QPointF(x, y - sy * 34))
+                p.drawLine(QPointF(x, y), QPointF(x - sx * arm, y))
+                p.drawLine(QPointF(x, y), QPointF(x, y - sy * arm))
+        # the logo itself, popping in where the brackets closed
+        if logo_k > 0:
+            sc = 0.86 + 0.14 * out_back((t - 2.7) / 0.45)
+            pm = self._logo(LOGO)
+            p.save()
+            p.setOpacity(logo_k)
+            p.translate(cx, cy)
+            p.scale(sc, sc)
+            p.drawPixmap(QRectF(-LOGO / 2, -LOGO / 2, LOGO, LOGO), pm, QRectF(pm.rect()))
+            p.restore()
         # scan line sweeps across
         s = clamp((t - 1.15) / 0.75)
         if 0 < s < 1:

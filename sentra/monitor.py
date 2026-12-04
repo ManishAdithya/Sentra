@@ -90,7 +90,9 @@ class PresenceMonitor:
             else:
                 if self.absent_since is None:
                     self.absent_since = t
-                self.state = State.AWAY
+                # a face dropping out for a moment (turning, a hand, the tracker blinking) is not
+                # worth announcing; the away timer still counts from the first missed frame
+                self.state = State.AWAY if t - self.absent_since >= c.away_grace_s else State.CHECKING
             acts += self._shield(False, t)
             if self.absent_since is not None and t - self.absent_since >= c.away_s:
                 return acts + self._lock("away")

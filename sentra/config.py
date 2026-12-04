@@ -23,10 +23,13 @@ class Config:
     onlooker_min_iod_px: float = 25.0  # smaller faces (far background) are ignored as onlookers
     max_pitch_dev: float = 20.0      # degrees of nodding away from the owner's usual pose that still get scored
     max_yaw_dev: float = 25.0        # degrees of turning away that still get scored
-    seat_similarity: float = 0.75    # face lost but seat still looks like it did with the owner -> occupied
+    seat_similarity: float = 0.6     # face lost but seat still looks like it did with the owner -> occupied
+    eyes_visible: float = 0.5        # eye region must look at least this much like the owner's usual one
+                                     # (skin + eye shape, relative); less = covered (phone, hand) -> not scored
 
     # timers, in seconds
     away_s: float = 10.0             # no face and an empty-looking seat this long -> lock
+    away_grace_s: float = 2.0        # face lost for less than this still shows "checking", not "away"
     stranger_s: float = 3.0          # "not the owner" this long -> lock
     unverified_s: float = 60.0       # owner not confirmed this long (face hidden or unclear) -> lock
     onlooker_s: float = 1.5          # second face this long -> privacy shield
@@ -35,6 +38,7 @@ class Config:
     shield_enabled: bool = True      # show the privacy shield when someone looks over your shoulder
 
     dry_run: bool = False            # log locks instead of locking (for tuning)
+    trace: bool = False              # write the per-frame numbers to db/sentra_trace.csv (always on in dry run)
 
     @classmethod
     def load(cls, path=DEFAULT_PATH, **overrides):

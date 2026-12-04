@@ -18,6 +18,9 @@ from . import winapi
 from .monitor import Observation, PresenceMonitor, State
 
 
+TRACE_HEADER = "time,state,primary,score,onlookers,pitch,yaw,seat_sim,skin,eye_match,eyes_visible,actions"
+
+
 def _iod(pts):
     r, l = eye_centers(pts)
     return float(np.linalg.norm(l - r))
@@ -42,13 +45,22 @@ class Engine:
         self.seat = None                      # (x0, y0, x1, y1) px: owner's head + shoulders area
         self.seat_ref = None                  # colour histogram of the seat with the owner in it
         self.seat_sim = None                  # similarity of the seat to seat_ref (face lost only)
-        self.trace = None                     # per-frame CSV for tuning (dry run only)
-        if cfg.dry_run:
+        self.seat_recent = deque(maxlen=5)    # last few seat similarities, so one odd frame can't flip it
+        self.owner_skin = deque(maxlen=120)   # skin share of the eye region on confirmed-owner frames
+        self.owner_eye = None                 # average eye-region pattern on confirmed-owner frames
+        self.eyes = None                      # (skin share, pattern match, visible) for the closest face
+        self.trace = None                     # per-frame CSV for tuning (dry run, or trace=true)
+        if cfg.dry_run or cfg.trace:
             path = os.path.join(os.path.dirname(auth.store.path), "sentra_trace.csv")
+            if os.path.exists(path):
+                with open(path) as f:
+                    if f.readline().strip() != TRACE_HEADER:           # columns changed: keep the old file aside
+                        f.close()
+                        os.replace(path, path[:-4] + f"_{int(time.time())}.csv")
             new = not os.path.exists(path)
             self.trace = open(path, "a", buffering=1)
             if new:
-                self.trace.write("time,state,primary,score,onlookers,pitch,yaw,seat_sim,actions\n")
+                self.trace.write(TRACE_HEADER + "\n")
         self.thread = threading.Thread(target=self._run, name="sentra-engine", daemon=True)
 
     # ---------- control (called from the UI thread; applied by the engine thread) ----------
@@ -146,6 +158,9 @@ class Engine:
                                      f"{'' if self.pose is None else round(self.pose[0], 1)},"
                                      f"{'' if self.pose is None else round(self.pose[1], 1)},"
                                      f"{'' if self.seat_sim is None else round(self.seat_sim, 3)},"
+                                     f"{'' if self.eyes is None else round(self.eyes[0], 3)},"
+                                     f"{'' if self.eyes is None or self.eyes[1] is None else round(self.eyes[1], 3)},"
+                                     f"{'' if self.eyes is None else int(self.eyes[2])},"
                                      f"{' '.join(a.kind + ':' + a.reason for a in acts)}\n")
                 for act in acts:
                     if act.kind == "lock":
@@ -171,10 +186,14 @@ class Engine:
 
         if not faces:
             self.scorer.reset()
+            self.eyes = None
             self.seat_sim = self._seat_similarity(frame)
+            self.seat_recent.append(self.seat_sim)
+            occupied = float(np.median(self.seat_recent)) >= self.cfg.seat_similarity
             self._debug(frame, [], None)
-            return Observation(t, primary=False, occupied=self.seat_sim >= self.cfg.seat_similarity)
+            return Observation(t, primary=False, occupied=occupied)
         self.seat_sim = None
+        self.seat_recent.clear()
 
         primary, others = faces[0], faces[1:]
         onlookers = sum(_iod(f) >= self.cfg.onlooker_min_iod_px for f in others)
@@ -188,12 +207,20 @@ class Engine:
             self.open_ear = (self.open_ear + [ear])[-40:]
         base = float(np.percentile(self.open_ear, 80)) if len(self.open_ear) >= 5 else None
         eyes_open = base is None or ear > 0.8 * base
-        if frontal and eyes_open and _iod(primary) >= self.cfg.min_iod_px:
+        # Something held in front of the eyes (a phone, a hand) still gives landmarks, and its
+        # crop scores like a stranger. Such frames count as "present, not scored", and the
+        # window is cleared so they can't leak into the next score.
+        crop = periocular_crop(frame, primary)
+        visible = self._eyes_visible(crop)
+        if not visible:
+            self.scorer.reset()
+        elif frontal and eyes_open and _iod(primary) >= self.cfg.min_iod_px:
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             self.scorer.add(self.auth.emb([periocular_crop(gray, primary)])[0])
         score = self.scorer.score()
-        if frontal and score is not None and score >= self.cfg.owner_threshold:
+        if frontal and visible and score is not None and score >= self.cfg.owner_threshold:
             self._learn_owner(frame, primary)
+            self._learn_eyes(crop)
         self._debug(frame, faces, score)
         return Observation(t, primary=True, score=score, onlookers=int(onlookers))
 
@@ -205,6 +232,42 @@ class Engine:
         bp, by = np.median(np.array(self.owner_poses), axis=0)
         return abs(pose[0] - bp) <= self.cfg.max_pitch_dev and abs(pose[1] - by) <= self.cfg.max_yaw_dev
 
+    @staticmethod
+    def _skin_share(crop):
+        """Share of skin-coloured pixels in the eye region (YCrCb skin range)."""
+        ycc = cv2.cvtColor(crop, cv2.COLOR_BGR2YCrCb)
+        cr, cb = ycc[..., 1], ycc[..., 2]
+        return float(((cr >= 133) & (cr <= 178) & (cb >= 72) & (cb <= 130)).mean())
+
+    @staticmethod
+    def _eye_pattern(crop):
+        """Small, contrast-normalised grey version of the eye region. Crops are aligned on the
+        eye centres, so any real pair of eyes lines up with it; a phone or a hand doesn't."""
+        g = cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), (48, 20), interpolation=cv2.INTER_AREA).astype(np.float32)
+        g -= g.mean()
+        return g / (np.linalg.norm(g) + 1e-6)
+
+    def _eyes_visible(self, crop):
+        """Are there eyes in the eye region, or is something covering them? Compared with the
+        owner's own usual values once those are known, so skin tone and lighting don't matter."""
+        skin = self._skin_share(crop)
+        match = None if self.owner_eye is None else float((self._eye_pattern(crop) * self.owner_eye).sum())
+        k = self.cfg.eyes_visible
+        need = 0.1                                            # nothing learned yet: only rule out the obvious
+        if len(self.owner_skin) >= 10:                        # half the owner's usual, but never more than 0.25,
+            need = max(need, min(k * float(np.median(self.owner_skin)), 0.25))   # so light changes can't lock you out
+        ok = skin >= need
+        if ok and match is not None:
+            ok = match >= k * 0.6                             # owner frames match ~0.8-0.95, strangers' eyes ~0.5+
+        self.eyes = (skin, match, ok)
+        return ok
+
+    def _learn_eyes(self, crop):
+        self.owner_skin.append(self._skin_share(crop))
+        pat = self._eye_pattern(crop)
+        self.owner_eye = pat if self.owner_eye is None else 0.95 * self.owner_eye + 0.05 * pat
+        self.owner_eye /= np.linalg.norm(self.owner_eye) + 1e-6
+
     def _learn_owner(self, frame, face):
         """On confirmed-owner frames: remember the usual head pose and what the seat looks
         like with the owner in it (head, shoulders, clothes)."""
@@ -214,7 +277,10 @@ class Engine:
         x0, y0 = face.min(0)
         x1, y1 = face.max(0)
         fw, fh = x1 - x0, y1 - y0
-        self.seat = (int(max(0, x0 - 0.5 * fw)), int(max(0, y0)), int(min(w, x1 + 0.5 * fw)), int(min(h, y1 + 1.2 * fh)))
+        # From eye level down over the shoulders and chest: when the head drops to a phone it
+        # stays inside this area, and the clothes below barely change.
+        eye_y = float(np.mean(eye_centers(face), axis=0)[1])
+        self.seat = (int(max(0, x0 - 0.6 * fw)), int(max(0, eye_y)), int(min(w, x1 + 0.6 * fw)), int(min(h, y1 + 1.6 * fh)))
         hist = self._seat_hist(frame)
         if hist is not None:
             self.seat_ref = hist if self.seat_ref is None else 0.9 * self.seat_ref + 0.1 * hist
@@ -225,7 +291,7 @@ class Engine:
         if roi.size == 0:
             return None
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-        hist = cv2.calcHist([hsv], [0, 1], None, [30, 32], [0, 180, 0, 256])
+        hist = cv2.calcHist([hsv], [0, 1], None, [18, 16], [0, 180, 0, 256])   # coarse: steady under small light changes
         return cv2.normalize(hist, hist).astype(np.float32)
 
     def _seat_similarity(self, frame):

@@ -26,6 +26,7 @@ class Landmarker:
             base_options=mp_python.BaseOptions(model_asset_path=os.path.abspath(model_path)),
             running_mode=mode, num_faces=num_faces,
             min_face_detection_confidence=0.4, min_face_presence_confidence=0.4,
+            min_tracking_confidence=0.3,      # keep following a face as it tilts down (phone)
             output_facial_transformation_matrixes=head_pose)
         self.lm = vision.FaceLandmarker.create_from_options(opts)
         self.video = video

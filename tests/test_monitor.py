@@ -164,3 +164,62 @@ def test_occupied_seat_cannot_keep_screen_open_forever():
     acts = [(ob.t, a) for ob in obs for a in m.step(ob)]
     assert kinds(acts) == [("lock", "unverified")]
     assert abs(acts[0][0] - CFG.unverified_s) < 0.3
+
+
+def test_brief_face_loss_shows_checking_not_away():
+    m = PresenceMonitor(CFG, 0.0)
+    _, t = run(m, [(True, OWNER, 0)] * 8)
+    run(m, [(False, None, 0)] * 4, t0=t)                     # 1 s without a face
+    assert m.state == State.CHECKING
+    run(m, [(False, None, 0)] * 6, t0=t + 1.0)               # 2.5 s
+    assert m.state == State.AWAY
+
+
+def test_occupied_seat_never_shows_away():
+    m = PresenceMonitor(CFG, 0.0)
+    _, t = run(m, [(True, OWNER, 0)] * 8)
+    states = []
+    for i in range(120):                                     # 30 s head down, seat occupied
+        m.step(Observation(t + i * 0.25, False, None, 0, occupied=True))
+        states.append(m.state)
+    assert State.AWAY not in states and State.STRANGER not in states
+
+
+def test_covered_eyes_alternating_with_no_face_does_not_flip_between_stranger_and_away():
+    # phone over the eyes: frames are unscored (score None) or the face drops out briefly
+    m = PresenceMonitor(CFG, 0.0)
+    _, t = run(m, [(True, OWNER, 0)] * 8)
+    states = set()
+    for i in range(80):
+        primary = i % 6 != 0
+        m.step(Observation(t + i * 0.25, primary, None, 0, occupied=False))
+        states.add(m.state)
+    assert states == {State.CHECKING}
+
+
+def _eye_crop(skin_bgr, dx=0, dy=0, brow=8):
+    import cv2
+    img = np.zeros((80, 192, 3), np.uint8)
+    img[:] = skin_bgr
+    for cx in (52, 140):                                     # eyes sit at fixed spots in aligned crops
+        cv2.ellipse(img, (cx + dx, 44 + dy), (22, 9), 0, 0, 360, (235, 235, 235), -1)
+        cv2.circle(img, (cx + dx, 44 + dy), 7, (40, 30, 25), -1)
+        cv2.line(img, (cx - 24 + dx, 22 + dy), (cx + 22 + dx, 18 + dy), (30, 25, 20), brow)
+    return img
+
+
+def test_eyes_visible_rejects_a_phone_but_not_a_different_person():
+    from sentra.engine import Engine
+    e = Engine.__new__(Engine)
+    e.cfg, e.owner_skin, e.owner_eye, e.eyes = Config(), __import__("collections").deque(maxlen=120), None, None
+    owner = _eye_crop((120, 150, 205))
+    for _ in range(20):
+        assert e._eyes_visible(owner)
+        e._learn_eyes(owner)
+    stranger = _eye_crop((70, 100, 150), dx=4, dy=-3, brow=5)          # darker skin, eyes placed a bit differently
+    assert e._eyes_visible(stranger)
+    phone_back = np.full((80, 192, 3), (35, 35, 40), np.uint8)
+    phone_screen = np.full((80, 192, 3), (200, 160, 60), np.uint8)
+    phone_screen[30:50] = (250, 250, 250)                              # bright UI band
+    assert not e._eyes_visible(phone_back)
+    assert not e._eyes_visible(phone_screen)

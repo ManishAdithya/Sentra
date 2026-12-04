@@ -188,8 +188,9 @@ inherits your score. Every lock is written to `db/audit_log.jsonl` and shown on 
 Settings in the app cover the common options: lock delay, stranger sensitivity, privacy shield,
 start with Windows, test mode and camera. Everything else is in `sentra/config.py` and can be
 overridden in `sentra_config.json`. In test mode every analysed frame is also appended to
-`db/sentra_trace.csv` (time, state, score, onlookers, head pitch/yaw, seat similarity, actions), so
-you can see your own score range and pick thresholds from data. In the installed app, settings and
+`db/sentra_trace.csv` (time, state, score, onlookers, head pitch/yaw, seat similarity, eye-region skin
+share and pattern match, actions), so you can see your own score range and pick thresholds from data.
+Set `"trace": true` to record it outside test mode too. In the installed app, settings and
 data live in `%LOCALAPPDATA%\Sentra`.
 
 ```
