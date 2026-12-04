@@ -315,20 +315,24 @@
   } else {
     items.forEach((e) => {
       const group = [...e.parentElement.children].filter((c) => c.classList.contains('reveal'))
-      if (!e.style.getPropertyValue('--d')) e.style.setProperty('--d', `${Math.min(group.indexOf(e), 6) * 0.08}s`)
+      if (!e.style.getPropertyValue('--d')) e.style.setProperty('--d', `${Math.min(group.indexOf(e), 5) * 0.06}s`)
     })
+    // The hero is the first thing you see: release it at once instead of waiting to be scrolled into view.
+    const hero = [...document.querySelectorAll('.hero .reveal')]
+    hero.forEach((e) => e.classList.add('in'))
     const io = new IntersectionObserver(
       (entries) => entries.forEach((e) => {
         if (e.isIntersecting) {
           e.target.classList.add('in')
           io.unobserve(e.target)
           // Once it has arrived, hover effects should respond without the stagger delay.
-          setTimeout(() => e.target.style.setProperty('--d', '0s'), 1600)
+          setTimeout(() => e.target.style.setProperty('--d', '0s'), 1200)
         }
       }),
-      { rootMargin: '0px 0px -8% 0px', threshold: 0.08 },
+      // Start a little before the element reaches the screen, so it has arrived by the time you see it.
+      { rootMargin: '0px 0px 12% 0px', threshold: 0 },
     )
-    items.forEach((e) => io.observe(e))
+    items.forEach((e) => !e.classList.contains('in') && io.observe(e))
   }
 
   // Stats count up when they come into view.
@@ -346,17 +350,26 @@
     }
     requestAnimationFrame(step)
   }
+  const counted = new Set()
+  const tryCount = (b) => {
+    if (counted.has(b)) return
+    counted.add(b)
+    setTimeout(() => countUp(b), 200)
+  }
   if ('IntersectionObserver' in window) {
+    const seen = new Set()
     const sio = new IntersectionObserver((entries) => entries.forEach((e) => {
-      if (e.isIntersecting && !root.classList.contains('intro-hold')) {
+      if (!e.isIntersecting) return
+      seen.add(e.target)
+      if (!root.classList.contains('intro-hold')) {
         sio.unobserve(e.target)
-        setTimeout(() => countUp(e.target), 250)
+        tryCount(e.target)
       }
-    }), { threshold: 0.6 })
+    }), { threshold: 0.25 })
     stats.forEach((b) => sio.observe(b))
-    // If they were on screen behind the intro, start them once it opens.
+    // Numbers that were on screen behind the intro start once it opens; each one counts only once.
     new MutationObserver(() => {
-      if (!root.classList.contains('intro-hold')) stats.forEach((b) => { sio.unobserve(b); sio.observe(b) })
+      if (!root.classList.contains('intro-hold')) seen.forEach(tryCount)
     }).observe(root, { attributes: true, attributeFilter: ['class'] })
   } else stats.forEach(countUp)
 
@@ -390,9 +403,50 @@
         cio.disconnect()
         compare.querySelectorAll('tr td:last-child').forEach((td, k) => setTimeout(() => td.classList.add('lit'), 500 + k * 160))
       }
-    }, { threshold: 0.4 })
+    }, { rootMargin: '0px 0px -15% 0px', threshold: 0 })   // tall on phones, so don't wait for a share of it
     cio.observe(compare)
   } else compare && compare.querySelectorAll('tr td:last-child').forEach((td) => td.classList.add('lit'))
+
+  // Eyebrow pill: opens from the middle, then its text decodes from scrambled characters.
+  const pill = document.getElementById('pill')
+  if (pill) {
+    const txt = pill.querySelector('.pill-text')
+    const final = txt.textContent
+    const open = () => {
+      if (pill.classList.contains('open')) return
+      pill.classList.add('open')
+      if (reduce) return
+      const glyphs = 'ABCDEFGHJKLMNPRSTUVWXYZ0123456789#%&*'
+      const t0 = performance.now()
+      const tick = (now) => {
+        const p = Math.min((now - t0 - 150) / 750, 1)
+        const fixed = Math.floor(final.length * Math.max(p, 0))
+        txt.textContent = final.slice(0, fixed) + [...final.slice(fixed)]
+          .map((c) => (c === ' ' || c === '-' ? c : glyphs[(Math.random() * glyphs.length) | 0])).join('')
+        if (p < 1) requestAnimationFrame(tick)
+        else txt.textContent = final
+      }
+      requestAnimationFrame(tick)
+    }
+    if (root.classList.contains('intro-hold')) {
+      const mo = new MutationObserver(() => {
+        if (!root.classList.contains('intro-hold')) { mo.disconnect(); open() }
+      })
+      mo.observe(root, { attributes: true, attributeFilter: ['class'] })
+    } else open()
+  }
+
+  // Comparison table: give every cell its column name, so phones can show one card per question.
+  const table = document.querySelector('.compare table')
+  if (table) {
+    const heads = [...table.rows[0].cells]
+    ;[...table.rows].slice(1).forEach((tr) => [...tr.cells].slice(1).forEach((td, k) => {
+      const l = document.createElement('span')
+      l.className = 'lbl'
+      l.innerHTML = heads[k + 1].innerHTML
+      td.prepend(l)
+    }))
+  }
 
   // 1024-bit template illustration with a slow scan line.
   const grid = document.getElementById('bits')
