@@ -28,7 +28,7 @@
     } catch (e) {}
   })();
 </script>
-<script src="main.js?v=3" defer></script>
+<script src="main.js?v=4" defer></script>
 <style>
   :root {
     --bg: #08090C; --surface: #101217; --surface-2: #161920; --surface-3: #1D2129; --border: #242833;
@@ -178,7 +178,7 @@
   }
   .compare .lbl { display: none; }
   @media (max-width: 700px) {
-    .hero .pill { font-size: 10.5px; letter-spacing: .1em; padding-left: 12px; padding-right: 12px; }
+    .hero .focus { font-size: 14px; padding: 9px 16px; }
     .wrap { padding: 0 20px; }
     .hero h1 { font-size: clamp(40px, 11.5vw, 56px); margin-top: 16px; }
     .hero .lede { font-size: 17px; margin-top: 20px; }
@@ -260,18 +260,26 @@
     -webkit-background-clip: text; background-clip: text; color: transparent; background-size: 200% 100%; animation: sheen 6s linear infinite; }
   @keyframes sheen { to { background-position: -200% 0; } }
 
-  .pill { display: inline-flex; align-items: center; gap: 10px; padding: 9px 16px; border-radius: 999px; max-width: 100%;
-    background: rgba(47,245,185,.07); border: 1px solid rgba(47,245,185,.25); letter-spacing: .14em; font-size: 12px; line-height: 1.35;
-    position: relative; overflow: hidden; clip-path: inset(0 50% 0 50% round 999px); transition: clip-path .55s cubic-bezier(.7,0,.3,1); }
-  .pill.open { clip-path: inset(0 0 0 0 round 999px); }
-  .pill::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 35%, rgba(47,245,185,.28) 50%, transparent 65%);
-    transform: translateX(-110%); }
-  .pill.open::after { animation: pill-sweep 1.1s ease .5s 1 both, pill-sweep 1.1s ease 5s infinite; }
-  @keyframes pill-sweep { to { transform: translateX(110%); } }
-  .pill i { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 10px var(--accent);
-    animation: blink-dot 3.2s steps(1) infinite; }
-  @keyframes blink-dot { 0%, 92% { opacity: 1; } 94%, 98% { opacity: .15; } }
-  .pill-text { text-align: left; }
+  /* Tagline as a camera focus frame: corner brackets lock on, a scan line reveals the words. */
+  .focus { position: relative; display: inline-block; max-width: 100%; padding: 11px 24px;
+    font: 600 16px/1.3 var(--display); letter-spacing: .005em; color: var(--text); }
+  .focus b { color: var(--accent); font-weight: 700; }
+  .focus .fc { position: absolute; width: 13px; height: 13px; border: 2px solid var(--accent); opacity: 0;
+    filter: drop-shadow(0 0 6px rgba(47,245,185,.55));
+    transform: translate(calc(var(--x) * 16px), calc(var(--y) * 12px));
+    transition: transform .55s cubic-bezier(.3,1.6,.5,1), opacity .25s ease; }
+  .focus .tl { top: 0; left: 0; border-right: 0; border-bottom: 0; border-top-left-radius: 4px; --x: -1; --y: -1; }
+  .focus .tr { top: 0; right: 0; border-left: 0; border-bottom: 0; border-top-right-radius: 4px; --x: 1; --y: -1; }
+  .focus .bl { bottom: 0; left: 0; border-right: 0; border-top: 0; border-bottom-left-radius: 4px; --x: -1; --y: 1; }
+  .focus .br { bottom: 0; right: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 4px; --x: 1; --y: 1; }
+  .focus.open .fc { opacity: 1; transform: none; animation: focus-breathe 4.5s ease-in-out 1.6s infinite; }
+  @keyframes focus-breathe { 50% { transform: translate(calc(var(--x) * 3px), calc(var(--y) * 2px)); } }
+  .focus .pill-text { display: inline-block; clip-path: inset(-4px 100% -4px 0); transition: clip-path .75s cubic-bezier(.65,0,.25,1) .4s; }
+  .focus.open .pill-text { clip-path: inset(-4px 0 -4px 0); }
+  .focus::after { content: ""; position: absolute; top: 7px; bottom: 7px; left: 24px; width: 2px; border-radius: 2px;
+    background: var(--accent); box-shadow: 0 0 12px var(--accent); opacity: 0; }
+  .focus.open::after { animation: focus-scan .75s cubic-bezier(.65,0,.25,1) .4s both; }
+  @keyframes focus-scan { 0% { left: 24px; opacity: 1; } 85% { opacity: 1; } 100% { left: calc(100% - 24px); opacity: 0; } }
 
   .hero::before { animation: breathe 9s ease-in-out infinite; }
   @keyframes breathe { 50% { opacity: .65; transform: scale(1.08); } }
@@ -342,7 +350,9 @@
     *, *::before, *::after { animation: none !important; transition: none !important; }
     .reveal, .fade, .words .w, #bits i { opacity: 1; transform: none; filter: none; }
     .hero .reveal { animation: none; }
-    .pill { clip-path: none; }
+    .focus .fc, .focus.open .fc { opacity: 1; transform: none; animation: none; }
+    .focus .pill-text { clip-path: none; }
+    .focus::after { display: none; }
   }
 </style>
 </head>
@@ -365,7 +375,7 @@
 
 <header class="hero">
   <div class="wrap">
-    <div class="eyebrow pill" id="pill"><i></i><span class="pill-text">Identity-aware screen guard for Windows</span></div>
+    <div class="focus" id="pill"><i class="fc tl"></i><i class="fc tr"></i><i class="fc bl"></i><i class="fc br"></i><span class="pill-text">Identity-aware screen guard for <b>Windows</b></span></div>
     <h1 class="words" aria-label="Windows+L only works if you remember. Sentra remembers for you."><span class="w combo"><svg class="winlogo" viewBox="0 0 100 100" aria-hidden="true"><path d="M0 14 Q0 12.1 1.9 11.9 L44.3 6.9 Q46.2 6.7 46.2 8.6 V45.2 Q46.2 47.1 44.3 47.1 H1.9 Q0 47.1 0 45.2Z"/><path d="M51.4 7.8 Q51.4 6.1 53.2 5.8 L98 0.2 Q100 0 100 2 V45.2 Q100 47.1 98.1 47.1 H53.3 Q51.4 47.1 51.4 45.2Z"/><path d="M0 53.8 Q0 51.9 1.9 51.9 H44.3 Q46.2 51.9 46.2 53.8 V91 Q46.2 92.9 44.3 92.7 L1.9 88.1 Q0 87.9 0 86Z"/><path d="M51.4 53.8 Q51.4 51.9 53.3 51.9 H98.1 Q100 51.9 100 53.8 V98 Q100 100 98 99.8 L53.2 94.2 Q51.4 93.9 51.4 92.2Z"/></svg><span class="plus">+</span>L</span> only works if you remember. <span class="hl">Sentra remembers for you.</span></h1>
     <p class="lede reveal" style="--d:.2s">Sentra watches the space around your eyes through your webcam. It locks your PC the moment you
       walk away, or the moment someone else sits down. It still works when you're wearing a mask, and everything

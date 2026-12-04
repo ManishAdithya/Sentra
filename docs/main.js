@@ -407,33 +407,16 @@
     cio.observe(compare)
   } else compare && compare.querySelectorAll('tr td:last-child').forEach((td) => td.classList.add('lit'))
 
-  // Eyebrow pill: opens from the middle, then its text decodes from scrambled characters.
+  // Tagline focus frame: the corner brackets lock on, then a scan line reveals the words (all in CSS).
   const pill = document.getElementById('pill')
   if (pill) {
-    const txt = pill.querySelector('.pill-text')
-    const final = txt.textContent
-    const open = () => {
-      if (pill.classList.contains('open')) return
-      pill.classList.add('open')
-      if (reduce) return
-      const glyphs = 'ABCDEFGHJKLMNPRSTUVWXYZ0123456789#%&*'
-      const t0 = performance.now()
-      const tick = (now) => {
-        const p = Math.min((now - t0 - 150) / 750, 1)
-        const fixed = Math.floor(final.length * Math.max(p, 0))
-        txt.textContent = final.slice(0, fixed) + [...final.slice(fixed)]
-          .map((c) => (c === ' ' || c === '-' ? c : glyphs[(Math.random() * glyphs.length) | 0])).join('')
-        if (p < 1) requestAnimationFrame(tick)
-        else txt.textContent = final
-      }
-      requestAnimationFrame(tick)
-    }
+    const open = () => pill.classList.add('open')
     if (root.classList.contains('intro-hold')) {
       const mo = new MutationObserver(() => {
         if (!root.classList.contains('intro-hold')) { mo.disconnect(); open() }
       })
       mo.observe(root, { attributes: true, attributeFilter: ['class'] })
-    } else open()
+    } else requestAnimationFrame(() => requestAnimationFrame(open))   // let the closed state paint first
   }
 
   // Comparison table: give every cell its column name, so phones can show one card per question.
