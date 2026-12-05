@@ -212,4 +212,5 @@ Run each with **Test mode on first** (Settings), then for real. Check the Activi
 - Quality, onlooker and frozen-frame thresholds are conservative defaults and have not yet been measured on real footage.
 - Sleep detection relies on an iteration gap. It does not listen for `WM_POWERBROADCAST`. Windows normally locks on resume, which Sentra respects.
 - Seat occupancy is a colour-histogram cue. Similar clothing on a stranger can look "occupied", but that never confirms anyone, and the unverified timer still applies.
-- The packaged build was not rebuilt in this change. Run `pyinstaller packaging\sentra.spec` and `Sentra.exe --selftest` before release.
+- The packaged build (`pyinstaller packaging\sentra.spec`) was rebuilt and `Sentra.exe --selftest` passed on 2026-12-05.
+  It has not been run against a real webcam yet (see §8).

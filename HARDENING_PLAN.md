@@ -78,5 +78,5 @@ UI run covered every new state, the cover, presentation mode, the blink prompt a
 Still open (needs a real Windows PC with a webcam; see the checklist in SECURITY.md §8):
 - [ ] Calibrate the quality, onlooker and frozen thresholds on real footage
 - [ ] Run the manual checklist, including authorised presentation-attack tests
-- [ ] Rebuild the PyInstaller package and run `Sentra.exe --selftest`
+- [x] Rebuild the PyInstaller package and run `Sentra.exe --selftest` (2026-12-05: build OK, 554 MB one-folder, self-test "ok")
 - [ ] Optional: listen for WM_POWERBROADCAST instead of relying only on the gap-based wake detection
