@@ -10,6 +10,8 @@ for example by a mask or helmet.
 * **Cancelable templates (BioHashing)**: only a 1024-bit (128-byte) code is stored. There is no image and no raw embedding. A stolen template can be revoked and reissued.
 * **Two-factor**: biometric plus PIN. The PIN is the key that generates the user's private BioHash projection.
 * **Account protection**: an existing username cannot be overwritten, and revoking a template requires passing verification as its owner.
+* **Protected storage**: on Windows the template store is encrypted with DPAPI (tied to your Windows account), written atomically, and set aside rather than trusted if it is ever damaged.
+* **Attempt throttling**: repeated failed verifications for a user bring in an increasing wait.
 * **Audit log**: records every enrolment, verification and revocation, including refused attempts.
 
 Everything is free. The training/evaluation data is LFW (public, downloaded automatically by scikit-learn),
@@ -90,7 +92,8 @@ Suggested demo script:
 3. Put on a mask and verify → still granted.
 4. Hold up a printed photo or a phone photo of yourself → "liveness failed".
 5. Let a friend try your username and PIN → "biometric mismatch".
-6. Revoke and re-enrol, then open `db/templates.json` to show that the stored code changed completely.
+6. Revoke and re-enrol, then open the **Template vault** tab to show that the stored code changed completely.
+   (`db/templates.json` itself is encrypted on Windows, so it no longer shows the code as plain text.)
 
 `db/audit_log.jsonl` shows every attempt with its score.
 
@@ -148,7 +151,7 @@ Full tables: `results/results.md`. Figures: `results/*.png`.
 ## 7. Notes
 
 * The decision threshold (`models/config.json`, `biohash_threshold`) is set so that only 1% of impostors pass even if they know the PIN. If your webcam rejects you too often, lower it slightly (e.g. 0.66); `db/audit_log.jsonl` shows your scores.
-* `db/` holds the template store and audit log; delete the folder to reset.
+* `db/` holds the template store and audit log; delete the folder to reset. A store written by an older version is converted to the encrypted format the first time it is opened. After that, older versions (Sentra 1.0) can't read it.
 
 ## 8. Sentra: identity-aware screen guard (Windows)
 
@@ -160,47 +163,97 @@ when you wear a mask.
 | Situation | What Sentra does |
 |---|---|
 | You walk away (no face and the chair looks empty for `away_s`, default 10 s) | Locks Windows |
-| You look down at your phone (face hidden or tilted, but the seat still looks like you) | Nothing: not scored, not "away" |
-| Someone else sits down (match below `stranger_threshold` for `stranger_s`, 3 s) | Locks Windows |
-| You are not confirmed for `unverified_s` (60 s), e.g. a face kept hidden | Locks Windows |
-| Someone appears behind you for `onlooker_s` (1.5 s) | Shows a privacy shield until they leave (click to hide for 60 s) |
+| You look down at your phone, at another monitor or out of the window | Nothing: only frames where you face the screen are scored, so a turned head or a sideways glance never counts as a stranger |
+| Someone else sits down and faces the screen (match below `stranger_threshold` for `stranger_s`, 3 s) | Locks Windows |
+| A face appears and isn't confirmed as you within `new_face_verify_s` (20 s), e.g. someone keeping their head turned | Locks Windows |
+| You are not confirmed for `unverified_s` (60 s), e.g. a face kept hidden or turned away | Locks Windows |
+| Your eyes stay closed (asleep at the desk) | Not scored; locks after `unverified_s` (60 s), and Activity says "Eyes closed for a long time" |
+| No natural blink for `liveness_window_s` (90 s), e.g. a photo held up to the camera | Asks for 2–3 blinks within `challenge_s` (8 s); locks if they don't come |
+| Someone behind you looks at the screen for `onlooker_s` (1.5 s) | Privacy shield on every monitor until they leave (click to hide for 60 s). People walking past or facing away are ignored |
+| The camera is unplugged, blocked by another app, switched off in privacy settings or frozen | Shows "No camera", tries to reopen it, and locks after `camera_fault_lock_s` (20 s) |
+| The guard itself stops working | A watchdog restarts it and locks meanwhile; after 3 failures the app says plainly that you are **not** protected |
+| Windows doesn't actually lock (e.g. locking disabled by policy) | Retries, then reports "Windows didn't lock" and covers every screen until your face is confirmed |
+| The PC sleeps and wakes up | Forgets everything seen before sleep; you must be confirmed within `resume_verify_s` (20 s) |
 | You press Win+L yourself | Turns the camera off until you unlock, then resumes |
+| Presentation mode is on | No privacy shield for up to 30 min (with a countdown badge); locking still works |
+| Remote Desktop session | Warns that protection depends on the remote PC's camera |
 
 You unlock with Windows' own PIN or Windows Hello as usual. Sentra only locks.
 
-**Download:** the Windows app is on the [Releases page](https://github.com/ManishAdithya/sentra/releases),
-and the product site lives in `docs/` (served by GitHub Pages).
+**Download:** the Windows app is on the [Releases page](https://github.com/ManishAdithya/Sentra/releases),
+and the product site lives in `docs/` (served by GitHub Pages). Unzip it anywhere and run `Sentra\Sentra.exe`.
 
-**Run from source:**
+### What's new (December 2026)
+
+**Security and reliability hardening** (details in [`SECURITY.md`](SECURITY.md), checklist in [`HARDENING_PLAN.md`](HARDENING_PLAN.md)):
+
+* **Fresh evidence only.** Every face score carries a timestamp and belongs to one tracked person. Old frames expire after `score_max_age_s` (3 s), and all security timers use a monotonic clock, so a clock change can't stretch or skip them.
+* **Face tracking.** A tracker follows each face over time. If someone else becomes the main face, all evidence is reset, so a newcomer never inherits your score.
+* **Facing the screen.** Only frames where your head angle and eye direction (from the iris position) are close to your usual ones are scored. Looking away is "present, not scored", never "stranger".
+* **Image quality gate.** Frames that are too dark, overexposed, blurred, low-contrast or too small are not scored, so bad light alone can't make you look like a stranger.
+* **Camera health.** Capture runs on its own thread with frame-age and frozen-picture checks. A dead, blocked or frozen camera locks the PC after 20 s instead of silently leaving it open.
+* **Verified locks.** After asking Windows to lock, Sentra checks that the session actually locked and retries; if it can't, it says so and covers the screens.
+* **Watchdog.** The guard sends a heartbeat. If it stops, the app restarts it (up to 3 times) and locks meanwhile.
+* **Liveness while guarding.** Natural blinks are tracked; without one for 90 s a blink challenge appears.
+* **Smarter onlookers.** A second face only counts if it faces the screen, is close enough and stays for a while.
+* **One shield per monitor.** Works with mixed scaling and follows monitors being plugged in or removed.
+* **Sleep/resume, Remote Desktop and presentation mode** are handled (see the table above).
+* **Encrypted profile.** Templates are encrypted with Windows DPAPI and written atomically; a damaged store is set aside and an old plain store is converted automatically.
+* **PINs.** New profiles need a PIN of at least 6 characters that isn't trivial, and repeated wrong PINs bring in an increasing wait. Existing profiles keep their PIN.
+* **Safe settings.** `sentra_config.json` is validated on load: out-of-range values are clamped and a broken file is set aside.
+
+**App redesign**: particle-eye intro, a status orb that shows the current state, scan transitions,
+new states on the Home and Activity pages, and new settings (camera list, onlooker sensitivity, blink
+checks, presentation mode).
+
+**Upgrading from 1.0:** your profile keeps working, and it is encrypted the first time the new version
+opens it. After that, Sentra 1.0 can't read it, so delete any old copy of the app instead of running it.
+
+**Still being tuned:** the image-quality, onlooker, frozen-camera and gaze limits are cautious
+defaults that are still being checked on real webcam footage (see the manual checklist in `SECURITY.md`, section 8).
+A video of your face played on a phone can fool any ordinary webcam; Sentra doesn't claim otherwise.
+
+### Run from source
 
 ```bash
 python -m sentra             # the desktop app: onboarding, enrolment, guarding, activity, settings
 python -m sentra --dry-run   # test mode: logs "would lock" instead of locking
+python -m pytest tests -q    # 72 unit tests (mocked camera, clock and Windows calls)
 ```
 
 Double-clicking `Sentra.pyw` does the same without a console window. The app walks you through
 creating a profile: a name, a PIN, and 20 camera views of your eye region. To start guarding you
 confirm it's you with your PIN, a random blink challenge and a periocular match. Sentra then keeps
-only the BioHash projection derived from your PIN, never the PIN itself. Each score averages the
-last `window` frames, and the window is cleared whenever the face leaves, so a newcomer never
-inherits your score. Every lock is written to `db/audit_log.jsonl` and shown on the Activity screen.
+only the BioHash projection derived from your PIN, never the PIN itself. Every lock is written to
+`db/audit_log.jsonl` (with the reason and whether Windows confirmed it) and shown on the Activity screen.
 
-Settings in the app cover the common options: lock delay, stranger sensitivity, privacy shield,
-start with Windows, test mode and camera. Everything else is in `sentra/config.py` and can be
-overridden in `sentra_config.json`. In test mode every analysed frame is also appended to
-`db/sentra_trace.csv` (time, state, score, onlookers, head pitch/yaw, seat similarity, eye-region skin
-share and pattern match, actions), so you can see your own score range and pick thresholds from data.
-Set `"trace": true` to record it outside test mode too. In the installed app, settings and
-data live in `%LOCALAPPDATA%\Sentra`.
+Settings in the app cover the common options: lock delay, stranger sensitivity, privacy shield and
+onlooker sensitivity, blink checks, presentation mode, start with Windows, test mode and camera.
+Everything else is in `sentra/config.py` and can be overridden in `sentra_config.json`. In test mode
+every analysed frame is also appended to `db/sentra_trace.csv` (time, state, track, score, onlookers,
+head pitch/yaw, gaze, seat similarity, eye-region checks, image quality, camera status, latency,
+actions), so you can see your own score range and pick thresholds from data. Set `"trace": true` to
+record it outside test mode too. In the installed app, settings and data live in `%LOCALAPPDATA%\Sentra`.
+
+A packaged build can check itself without opening the camera: `Sentra.exe --selftest result.txt`
+writes `ok` or the error.
 
 ```
-sentra/monitor.py      presence state machine (pure logic, unit-tested in tests/test_monitor.py)
-sentra/scorer.py       sliding-window owner score under the owner's BioHash key
-sentra/engine.py       camera loop: faces -> score -> monitor -> lock / shield; pauses while Windows is locked
-sentra/app/            desktop app (PySide6): window and tray, pages, custom widgets, camera workers
-sentra/winapi.py       LockWorkStation and lock-state detection
+sentra/monitor.py      presence state machine (pure logic, unit-tested)
+sentra/scorer.py       timestamped, per-person sliding-window owner score
+sentra/engine.py       camera loop: faces -> track -> quality -> score -> monitor -> lock / shield
+sentra/tracking.py     face tracker and onlooker attention
+sentra/quality.py      eye-region image quality gate
+sentra/camera.py       capture thread, camera health and frozen-picture detection
+sentra/security.py     PIN rules for new profiles
+sentra/winapi.py       lock request + confirmation, lock state, Remote Desktop detection
+sentra/config.py       settings with validation
+sentra/app/            desktop app (PySide6): window and tray, pages, widgets, watchdog, camera workers
 sentra/autostart.py    "Start with Windows" (per-user Run key)
+periocular/securefile.py  DPAPI encryption, atomic writes, corruption handling
+tests/                 unit tests (tests/test_monitor.py, tests/test_hardening.py)
 packaging/sentra.spec  PyInstaller build:  pyinstaller packaging/sentra.spec  ->  dist/Sentra/Sentra.exe
 tools/screenshots.py   renders every screen to PNG (used by the website)
 docs/                  product website
+SECURITY.md            threat model, edge cases and the manual test checklist
 ```
