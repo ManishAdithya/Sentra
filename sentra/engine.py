@@ -1,24 +1,41 @@
-"""Camera loop: frames -> faces -> owner score -> PresenceMonitor -> actions.
+"""Guard loop: camera frames -> tracked faces -> owner score -> PresenceMonitor -> actions.
 
-Runs in a background thread. While Windows is locked the camera is released; when the user
-unlocks (with Windows' own PIN / Hello), monitoring resumes with a fresh grace period.
+Runs in a background thread. Design rules that keep it fail-safe:
+  * The camera is read by its own thread (camera.CameraSource). This loop only takes the newest
+    frame, never processes the same frame twice, and treats an old or frozen frame as a camera
+    problem, so a hung driver can't freeze the security timers.
+  * Every timer uses the monotonic clock. Wall-clock time is used only for log lines.
+  * Each loop iteration updates a heartbeat. The UI's watchdog treats a stale heartbeat or a dead
+    thread as an engine failure and never shows "guarding" for an engine that isn't running.
+  * A lock is a request until Windows reports the session locked (winapi.LockRequest). A lock that
+    can't be confirmed is reported as failed, and the app covers the screen and keeps retrying.
+  * A large gap between iterations means the PC slept. All evidence from before is discarded and
+    the owner must be confirmed again within resume_verify_s.
+While Windows is locked the camera is released; when the user unlocks (with Windows' own PIN or
+Hello), monitoring resumes with a fresh grace period.
 """
 import os
 import queue
-from collections import deque
+import random
 import threading
 import time
+import traceback
+from collections import deque
 
 import cv2
 import numpy as np
 
-from periocular.detect import Landmarker, eye_aspect_ratio, eye_centers, periocular_crop
+from periocular.detect import eye_aspect_ratio, eye_centers, periocular_crop
 
-from . import winapi
+from . import camera as camlib
+from . import quality, winapi
 from .monitor import Observation, PresenceMonitor, State
+from .tracking import FaceTracker
 
-
-TRACE_HEADER = "time,state,primary,score,onlookers,pitch,yaw,seat_sim,skin,eye_match,eyes_visible,actions"
+TRACE_HEADER = ("time,state,primary,track,score,fresh,onlookers,pitch,yaw,seat_sim,skin,eye_match,eyes_visible,"
+                "quality,camera,latency_ms,actions")
+WAKE_GAP_S = 20.0          # an iteration gap this long means the PC was asleep
+LOCKED_RETRY_S = 10.0      # after a failed lock, try again this often
 
 
 def _iod(pts):
@@ -27,20 +44,43 @@ def _iod(pts):
 
 
 class Engine:
-    def __init__(self, cfg, auth, scorer, user, on_event):
+    def __init__(self, cfg, auth, scorer, user, on_event, clock=time.monotonic, camera=None, landmarker=None,
+                 rng=None):
         self.cfg, self.auth, self.scorer, self.user = cfg, auth, scorer, user
         self.on_event = on_event              # callback(kind, payload) -> UI thread queue
-        self.monitor = PresenceMonitor(cfg, time.time())
-        self.lm = Landmarker(video=True, num_faces=cfg.max_faces, head_pose=True)
-        self.t0, self.last_ts = time.time(), -1
-        self.open_ear = []                    # recent EARs of the primary face, for "eyes open"
+        self.clock = clock
+        self.rng = rng or random.SystemRandom()
+        self.monitor = PresenceMonitor(cfg, clock())
+        if landmarker is None:
+            from periocular.detect import Landmarker
+            landmarker = Landmarker(video=True, num_faces=cfg.max_faces, head_pose=True)
+        self.lm = landmarker
+        self.cam = camera or camlib.CameraSource(cfg.camera, clock=clock)
+        self.frozen = camlib.FrozenDetector(cfg.frozen_s)
+        self.tracker = FaceTracker()
+        self.t0, self.last_ts = clock(), -1
         self.stop_evt = threading.Event()
         self.pause_until = 0.0
         self.locked_at, self.saw_locked = 0.0, False
+        self.lock_req = None                  # winapi.LockRequest while a lock is being confirmed
+        self.lock_failed_at = None
         self.commands = queue.Queue()
-        self.debug_frame = None               # latest annotated frame for --debug
-        self.preview = None                   # (clean frame, closest face landmarks) for the app
-        self.pose = None                      # (pitch, yaw) of the closest face
+        self.heartbeat = clock()              # monotonic time of the last loop iteration
+        self.error = None                     # traceback text if the loop died
+        self.last_seq = -1
+        self.last_frame_t = None
+        self.cam_restarts = []                # monotonic times of camera restarts (bounded)
+        self.latency = 0.0                    # smoothed seconds per analysed frame
+        self.health = {"camera": camlib.STARTING, "remote": winapi.is_remote_session(), "quality": "",
+                       "detail": ""}
+        self.preview = None                   # (clean frame, primary face landmarks) for the app
+        self.pose = None                      # (pitch, yaw) of the primary face
+        self.track_id = None
+        # eyes of the primary person: open-eye EAR history, closure tracking, blinks
+        self.open_ear = []
+        self.closed_since = None
+        self.blinks = 0                       # blinks counted since the current challenge began
+        self.challenge_need = 0
         self.owner_poses = deque(maxlen=200)  # head poses on confirmed-owner frames
         self.seat = None                      # (x0, y0, x1, y1) px: owner's head + shoulders area
         self.seat_ref = None                  # colour histogram of the seat with the owner in it
@@ -48,28 +88,33 @@ class Engine:
         self.seat_recent = deque(maxlen=5)    # last few seat similarities, so one odd frame can't flip it
         self.owner_skin = deque(maxlen=120)   # skin share of the eye region on confirmed-owner frames
         self.owner_eye = None                 # average eye-region pattern on confirmed-owner frames
-        self.eyes = None                      # (skin share, pattern match, visible) for the closest face
+        self.eyes = None                      # (skin share, pattern match, visible) for the primary face
         self.trace = None                     # per-frame CSV for tuning (dry run, or trace=true)
-        if cfg.dry_run or cfg.trace:
-            path = os.path.join(os.path.dirname(auth.store.path), "sentra_trace.csv")
-            if os.path.exists(path):
-                with open(path) as f:
-                    if f.readline().strip() != TRACE_HEADER:           # columns changed: keep the old file aside
-                        f.close()
-                        os.replace(path, path[:-4] + f"_{int(time.time())}.csv")
-            new = not os.path.exists(path)
-            self.trace = open(path, "a", buffering=1)
-            if new:
-                self.trace.write(TRACE_HEADER + "\n")
+        if (cfg.dry_run or cfg.trace) and auth is not None:
+            self._open_trace(os.path.join(os.path.dirname(auth.store.path), "sentra_trace.csv"))
         self.thread = threading.Thread(target=self._run, name="sentra-engine", daemon=True)
+
+    def _open_trace(self, path):
+        if os.path.exists(path):
+            with open(path) as f:
+                same = f.readline().strip() == TRACE_HEADER
+            if not same:                                              # columns changed: keep the old file aside
+                os.replace(path, path[:-4] + f"_{int(time.time())}.csv")
+        new = not os.path.exists(path)
+        self.trace = open(path, "a", buffering=1)
+        if new:
+            self.trace.write(TRACE_HEADER + "\n")
 
     # ---------- control (called from the UI thread; applied by the engine thread) ----------
     def start(self):
+        self.heartbeat = self.clock()
         self.thread.start()
 
-    def stop(self):
+    def stop(self, wait=5.0):
         self.stop_evt.set()
-        self.thread.join(timeout=5)
+        if self.thread.is_alive() and self.thread is not threading.current_thread():
+            self.thread.join(timeout=wait)
+        self.cam.stop()
 
     def pause(self, seconds):
         self.commands.put(("pause", seconds))
@@ -80,149 +125,279 @@ class Engine:
     def lock_now(self):
         self.commands.put(("lock", "manual"))
 
+    @property
+    def alive(self):
+        return self.thread.is_alive() and self.error is None
+
+    def heartbeat_age(self, now=None):
+        return (now if now is not None else self.clock()) - self.heartbeat
+
     def _apply_commands(self, now):
-        while not self.commands.empty():
-            cmd, arg = self.commands.get_nowait()
+        while True:
+            try:
+                cmd, arg = self.commands.get_nowait()
+            except queue.Empty:
+                return
             if cmd == "pause":
                 self.pause_until = now + arg
                 self.monitor.pause()
+                self.lock_req = None
                 self.on_event("shield_off", "")
+                self._log(event="sentra_paused", minutes=round(arg / 60))
             elif cmd == "resume":
                 self._resume(now)
             elif cmd == "lock":
-                self._lock(arg)
+                self._request_lock(arg, now)
             self._emit_state()
 
-    def _resume(self, now):
+    def _resume(self, now, grace=None):
         self.pause_until = 0.0
         self.saw_locked = False
+        self.lock_req, self.lock_failed_at = None, None
+        self._forget(now)
+        self.monitor.resume(now, grace)
+
+    def _forget(self, now):
+        """Throw away every observation: nothing seen before this point may count later."""
         self.scorer.reset()
-        self.monitor.resume(now)
+        self.tracker.reset()
+        self.frozen.reset()
+        self.open_ear, self.closed_since = [], None
+        self.seat_recent.clear()
+        self.track_id = None
 
     # ---------- loop ----------
-    def _open_camera(self):
-        cap = cv2.VideoCapture(self.cfg.camera, cv2.CAP_DSHOW if winapi.IS_WINDOWS else cv2.CAP_ANY)
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        return cap
-
     def _run(self):
-        cap, period = None, 1.0 / max(self.cfg.fps, 0.5)
+        period = 1.0 / max(self.cfg.fps, 0.5)
+        errors, last_iter = 0, None
         try:
             while not self.stop_evt.is_set():
-                tick = time.time()
-                self._apply_commands(tick)
-
-                if self.monitor.state == State.PAUSED:
-                    if self.pause_until and tick >= self.pause_until:
-                        self._resume(tick)
-                        self._emit_state()
-                    else:
-                        cap = self._release(cap)
-                        self.stop_evt.wait(0.5)
-                        continue
-
-                if winapi.is_locked():
-                    # locked by Sentra or by the user (Win+L): camera off until unlock
-                    self.saw_locked = True
-                    if self.monitor.state != State.LOCKED:
-                        self.monitor.mark_locked()
-                        self.on_event("shield_off", "")
-                        self._emit_state()
-                    cap = self._release(cap)
-                    self.stop_evt.wait(1.0)
-                    continue
-                if self.monitor.state == State.LOCKED:
-                    # unlocked again (or, in dry run / if locking failed, 5 s later): new grace period
-                    if self.saw_locked or tick - self.locked_at >= 5:
-                        self._resume(tick)
-                        self._emit_state()
-                    else:
-                        self.stop_evt.wait(0.5)
-                        continue
-
-                if cap is None:
-                    cap = self._open_camera()
-                ok, frame = cap.read()
-                if not ok:
-                    self.on_event("error", "Camera not available")
-                    cap = self._release(cap)
-                    self.stop_evt.wait(2.0)
-                    continue
-
-                ob = self._observe(frame, tick)
-                acts = self.monitor.step(ob)
-                if self.trace:
-                    self.trace.write(f"{time.strftime('%H:%M:%S', time.localtime(tick))}.{int(tick * 10) % 10},"
-                                     f"{self.monitor.state.value},{int(ob.primary)},"
-                                     f"{'' if ob.score is None else round(ob.score, 4)},{ob.onlookers},"
-                                     f"{'' if self.pose is None else round(self.pose[0], 1)},"
-                                     f"{'' if self.pose is None else round(self.pose[1], 1)},"
-                                     f"{'' if self.seat_sim is None else round(self.seat_sim, 3)},"
-                                     f"{'' if self.eyes is None else round(self.eyes[0], 3)},"
-                                     f"{'' if self.eyes is None or self.eyes[1] is None else round(self.eyes[1], 3)},"
-                                     f"{'' if self.eyes is None else int(self.eyes[2])},"
-                                     f"{' '.join(a.kind + ':' + a.reason for a in acts)}\n")
-                for act in acts:
-                    if act.kind == "lock":
-                        self._lock(act.reason)
-                    else:
-                        self.on_event(act.kind, act.reason)
-                self._emit_state()
-                self.stop_evt.wait(max(0.0, period - (time.time() - tick)))
+                tick = self.clock()
+                self.heartbeat = tick
+                if last_iter is not None and tick - last_iter >= WAKE_GAP_S:
+                    self._on_wake(tick, tick - last_iter)
+                last_iter = tick
+                try:
+                    wait = self._iterate(tick, period)
+                    errors = 0
+                except Exception:
+                    errors += 1
+                    self._log(event="engine_error", detail=traceback.format_exc(limit=3)[-400:])
+                    if errors >= 3:
+                        raise                                  # the watchdog takes it from here
+                    wait = 0.5
+                self.stop_evt.wait(max(0.0, wait))
+        except Exception:
+            self.error = traceback.format_exc()
+            self.on_event("fault", "The guard stopped unexpectedly.")
         finally:
-            self._release(cap)
-            self.lm.close()
+            self.cam.stop()
+            try:
+                self.lm.close()
+            except Exception:
+                pass
             if self.trace:
                 self.trace.close()
 
+    def _iterate(self, tick, period):
+        """One pass of the loop. Returns how long to wait before the next one."""
+        self._apply_commands(tick)
+        m = self.monitor
+
+        if m.state == State.PAUSED:
+            if self.pause_until and tick >= self.pause_until:
+                self._resume(tick)
+                self._log(event="sentra_resumed")
+                self._emit_state()
+            else:
+                self.cam.stop()
+                return 0.5
+
+        if self.lock_req is not None:
+            return self._confirm_lock(tick)
+
+        if winapi.is_locked():
+            # locked by Sentra or by the user (Win+L): camera off until unlock
+            self.saw_locked = True
+            if m.state != State.LOCKED:
+                self._log(event="windows_locked")
+                m.mark_locked()
+                self.on_event("shield_off", "")
+                self._emit_state()
+            self.cam.stop()
+            return 1.0
+        if m.state == State.LOCKED:
+            # unlocked again (or, in dry run, 5 s later): new grace period
+            if self.saw_locked or (self.cfg.dry_run and tick - self.locked_at >= 5):
+                self._resume(tick)
+                self._emit_state()
+            else:
+                return 0.5
+
+        if m.state == State.LOCK_FAILED and tick - (self.lock_failed_at or tick) >= LOCKED_RETRY_S:
+            self._request_lock(m.lock_reason or "retry", tick)
+            return 0.25
+
+        # ---- camera ----
+        self.cam.start()
+        frame, ft, seq = self.cam.latest()
+        status = self.cam.health(tick, self.cfg.camera_timeout_s)
+        if status in (camlib.NO_FRAMES, camlib.OPEN_FAILED):
+            self._restart_camera(tick)
+            return self._step(Observation(tick, False, camera=status), None, tick)
+        if status == camlib.STARTING:
+            self.health["camera"] = status
+            return 0.2
+        if seq == self.last_seq:
+            return 0.05                                       # no new picture yet: never re-use one
+        self.last_seq = seq
+        self.cam_restarts = [r for r in self.cam_restarts if tick - r < 120]
+        if self.frozen.update(frame, ft):
+            return self._step(Observation(tick, False, camera=camlib.FROZEN), frame, tick)
+
+        t_start = self.clock()
+        ob = self._observe(frame, ft)
+        self.latency = 0.8 * self.latency + 0.2 * (self.clock() - t_start) if self.latency else self.clock() - t_start
+        if m.state == State.LOCK_FAILED:
+            # the lock didn't take; the screen is covered. The owner's fresh confirmation uncovers it.
+            if ob.score is not None and ob.score >= self.cfg.owner_threshold:
+                self._resume(tick, self.cfg.unverified_s)
+                self.on_event("cover_off", "")
+                self._log(event="lock_failed_cleared", reason="owner confirmed")
+            self._emit_state()
+            return period
+        wait = self._step(ob, frame, tick)
+        if m.in_challenge:
+            return min(wait, 1.0 / 12)                         # sample fast enough to see blinks
+        return max(0.0, period - (self.clock() - tick))
+
+    def _step(self, ob, frame, tick):
+        self.health["camera"] = ob.camera
+        self.health["quality"] = ob.quality
+        self.health["detail"] = camlib.MESSAGES.get(ob.camera, "")
+        acts = self.monitor.step(ob)
+        if self.trace:
+            self._trace(ob, acts)
+        for act in acts:
+            if act.kind == "lock":
+                self._request_lock(act.reason, tick)
+            elif act.kind == "challenge":
+                self._start_challenge()
+            else:
+                self.on_event(act.kind, act.reason)
+        self._emit_state()
+        return 1.0 / max(self.cfg.fps, 0.5) - (self.clock() - tick)
+
+    def _restart_camera(self, now):
+        """Bounded camera recovery: at most 3 restarts per 2 minutes, 3 s apart."""
+        recent = [r for r in self.cam_restarts if now - r < 120]
+        if len(recent) >= 3 or (recent and now - recent[-1] < 3.0):
+            return
+        self.cam.stop(wait=1.0)
+        self.cam.start()
+        self.cam_restarts = recent + [now]
+        self._log(event="camera_restart", status=self.health.get("camera"))
+
+    def _on_wake(self, now, gap):
+        """The PC slept (or the process was frozen): nothing seen before counts any more."""
+        self.cam.stop(wait=1.0)
+        self._forget(now)
+        self._log(event="wake", slept_s=round(gap))
+        if self.monitor.active:
+            self.monitor.resume(now, self.cfg.resume_verify_s)
+            self._emit_state()
+
+    # ---------- observation ----------
     def _observe(self, frame, t):
         ts = max(int((t - self.t0) * 1000), self.last_ts + 1)
         self.last_ts = ts
         faces = self.lm.detect_all(frame, ts)
         poses = self.lm.last_poses if len(self.lm.last_poses) == len(faces) else [None] * len(faces)
-        order = sorted(range(len(faces)), key=lambda i: _iod(faces[i]), reverse=True)
-        faces, poses = [faces[i] for i in order], [poses[i] for i in order]   # closest face first
-        self.pose = poses[0] if faces else None
+        dt = t - self.last_frame_t if self.last_frame_t is not None else 0.25
+        self.last_frame_t = t
+        prim = self.tracker.update(faces, poses, t)
+        changed = self.tracker.changed
+        if changed:
+            self.scorer.reset()                               # never mix two people's evidence
+            self.open_ear, self.closed_since = [], None
+        onlookers = self.tracker.onlookers(t, dt, self.cfg.onlooker_min_iod_px, self.cfg.onlooker_sensitivity)
+        self.pose = prim.pose if prim is not None else None
+        self.track_id = prim.id if prim is not None else None
 
-        if not faces:
+        if prim is None:
             self.scorer.reset()
             self.eyes = None
             self.seat_sim = self._seat_similarity(frame)
             self.seat_recent.append(self.seat_sim)
             occupied = float(np.median(self.seat_recent)) >= self.cfg.seat_similarity
-            self._debug(frame, [], None)
-            return Observation(t, primary=False, occupied=occupied)
+            self._debug(frame, faces, None)
+            return Observation(t, primary=False, occupied=occupied, onlookers=0,
+                               eyes_closed_s=self._closed_for(t))
         self.seat_sim = None
         self.seat_recent.clear()
-
-        primary, others = faces[0], faces[1:]
-        onlookers = sum(_iod(f) >= self.cfg.onlooker_min_iod_px for f in others)
+        pts = prim.pts
 
         # Only score frames where the person faces the screen the way the owner normally does.
         # Head down at a phone gives landmarks but a distorted eye region and low scores that
         # would look like a stranger; such frames count as "present, not scored".
         frontal = self._frontal(self.pose)
-        ear = float(eye_aspect_ratio(primary))
-        if frontal:
-            self.open_ear = (self.open_ear + [ear])[-40:]
-        base = float(np.percentile(self.open_ear, 80)) if len(self.open_ear) >= 5 else None
-        eyes_open = base is None or ear > 0.8 * base
+        ear = float(eye_aspect_ratio(pts))
+        eyes_open, blink = self._eyes(ear, t, frontal)
         # Something held in front of the eyes (a phone, a hand) still gives landmarks, and its
         # crop scores like a stranger. Such frames count as "present, not scored", and the
         # window is cleared so they can't leak into the next score.
-        crop = periocular_crop(frame, primary)
+        crop = periocular_crop(frame, pts)
+        gray_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        q = quality.assess(gray_crop, _iod(pts), self.cfg.min_iod_px)
         visible = self._eyes_visible(crop)
         if not visible:
             self.scorer.reset()
-        elif frontal and eyes_open and _iod(primary) >= self.cfg.min_iod_px:
+        elif frontal and eyes_open and q.ok:
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            self.scorer.add(self.auth.emb([periocular_crop(gray, primary)])[0])
-        score = self.scorer.score()
-        if frontal and visible and score is not None and score >= self.cfg.owner_threshold:
-            self._learn_owner(frame, primary)
+            self.scorer.add(self.auth.emb([periocular_crop(gray, pts)])[0], t, prim.id)
+        score = self.scorer.score(t)
+        if frontal and visible and q.ok and score is not None and score >= self.cfg.owner_threshold \
+                and not self.monitor.in_challenge:
+            self._learn_owner(frame, pts)
             self._learn_eyes(crop)
         self._debug(frame, faces, score)
-        return Observation(t, primary=True, score=score, onlookers=int(onlookers))
+        return Observation(t, primary=True, score=score, onlookers=int(onlookers), identity_changed=changed,
+                           blink=blink, eyes_closed_s=self._closed_for(t),
+                           quality="" if q.ok or not visible else q.reason)
+
+    def _eyes(self, ear, t, frontal):
+        """Eyes open? And did a blink just end? At 4 frames a second a blink is often a single
+        frame with the eyes clearly closed between open frames; closures longer than 0.8 s are
+        not blinks (looking down, dozing)."""
+        if frontal:
+            self.open_ear = (self.open_ear + [ear])[-40:]
+        base = float(np.percentile(self.open_ear, 80)) if len(self.open_ear) >= 5 else None
+        if base is None:
+            return True, False
+        closed = ear < 0.7 * base
+        blink = False
+        if closed:
+            self.closed_since = t if self.closed_since is None else self.closed_since
+        else:
+            if self.closed_since is not None and t - self.closed_since <= 0.8:
+                blink = True
+                if self.monitor.in_challenge:
+                    self.blinks += 1
+                    if self.blinks >= self.challenge_need:
+                        self.monitor.challenge_passed(t)
+                        self._log(event="liveness_passed", blinks=self.blinks)
+                        self.on_event("challenge_done", "")
+            self.closed_since = None
+        return ear > 0.8 * base, blink
+
+    def _closed_for(self, t):
+        return 0.0 if self.closed_since is None else t - self.closed_since
+
+    def _start_challenge(self):
+        self.blinks = 0
+        self.challenge_need = self.rng.randint(2, 3)
+        self._log(event="liveness_challenge", required=self.challenge_need)
+        self.on_event("challenge", {"blinks": self.challenge_need, "seconds": self.cfg.challenge_s})
 
     def _frontal(self, pose):
         """Within max_pitch_dev / max_yaw_dev of the owner's usual head pose (learned from
@@ -234,7 +409,8 @@ class Engine:
 
     @staticmethod
     def _skin_share(crop):
-        """Share of skin-coloured pixels in the eye region (YCrCb skin range)."""
+        """Share of skin-coloured pixels in the eye region (YCrCb skin range). Only used relative
+        to the owner's own learned value, never as an absolute skin test."""
         ycc = cv2.cvtColor(crop, cv2.COLOR_BGR2YCrCb)
         cr, cb = ycc[..., 1], ycc[..., 2]
         return float(((cr >= 133) & (cr <= 178) & (cb >= 72) & (cb <= 130)).mean())
@@ -269,8 +445,9 @@ class Engine:
         self.owner_eye /= np.linalg.norm(self.owner_eye) + 1e-6
 
     def _learn_owner(self, frame, face):
-        """On confirmed-owner frames: remember the usual head pose and what the seat looks
-        like with the owner in it (head, shoulders, clothes)."""
+        """On fresh confirmed-owner frames only: remember the usual head pose and what the seat
+        looks like with the owner in it (head, shoulders, clothes). Slow averaging, so a single
+        odd frame can't move the reference far."""
         if self.pose is not None:
             self.owner_poses.append(self.pose)
         h, w = frame.shape[:2]
@@ -297,7 +474,7 @@ class Engine:
     def _seat_similarity(self, frame):
         """How much the seat area still looks like it did with the owner in it (1 = same,
         ~0 = different). High while the owner sits there with the face hidden; low when the
-        chair is empty and the background shows."""
+        chair is empty and the background shows. Never evidence of identity."""
         if self.seat is None or self.seat_ref is None:
             return 0.0
         hist = self._seat_hist(frame)
@@ -305,39 +482,75 @@ class Engine:
             return 0.0
         return float(cv2.compareHist(self.seat_ref, hist, cv2.HISTCMP_CORREL))
 
-    # ---------- helpers ----------
-    def _lock(self, reason):
-        self.locked_at, self.saw_locked = time.time(), False
-        self.monitor.mark_locked()
-        self.scorer.reset()
+    # ---------- locking ----------
+    def _request_lock(self, reason, now):
+        if self.lock_req is not None and self.lock_req.result == "pending":
+            return
+        self.monitor.state = State.LOCKING
+        self.monitor.lock_reason = reason
+        self.lock_reason = reason
         self.on_event("shield_off", "")
-        self.auth.store.log(event="sentra_lock", user=self.user, reason=reason, dry_run=self.cfg.dry_run,
-                            score=None if self.monitor.last_score is None else round(self.monitor.last_score, 4))
-        if self.cfg.dry_run:
-            self.on_event("notice", f"[dry run] would lock: {reason}")
-        else:
-            winapi.lock_workstation()
-        self.on_event("locked", reason)
+        self.lock_req = winapi.LockRequest(now, self.cfg.lock_confirm_s, self.cfg.lock_retries,
+                                           dry_run=self.cfg.dry_run)
+        self.lock_req.attempt(now)
         self._emit_state()
+        self._confirm_lock(now)
+
+    def _confirm_lock(self, now):
+        req = self.lock_req
+        res = req.poll(now)
+        if res == "pending":
+            return 0.25
+        self.lock_req = None
+        reason, score = self.lock_reason, self.monitor.last_score
+        score = None if score is None else round(score, 4)
+        if res == "confirmed":
+            self.locked_at, self.saw_locked = now, False
+            self.monitor.mark_locked()
+            self._forget(now)
+            self.cam.stop()
+            self._log(event="sentra_lock", reason=reason, dry_run=self.cfg.dry_run, score=score, confirmed=True,
+                      attempts=req.attempts)
+            if self.cfg.dry_run:
+                self.on_event("notice", f"[test mode] would lock: {reason}")
+            self.on_event("locked", reason)
+        else:
+            self.lock_failed_at = now
+            self.monitor.mark_lock_failed()
+            self._log(event="sentra_lock_failed", reason=reason, score=score, attempts=req.attempts,
+                      api_ok=req.api_ok)
+            self.on_event("lock_failed", reason)
+        self._emit_state()
+        return 0.25
+
+    # ---------- helpers ----------
+    def _log(self, **event):
+        try:
+            if self.auth is not None:
+                self.auth.store.log(user=self.user, **event)
+        except Exception:
+            pass                                              # logging must never break guarding
 
     def _emit_state(self):
         m = self.monitor
-        self.on_event("state", {"state": m.state.value, "score": m.last_score, "shield": m.shield})
+        self.on_event("state", {"state": m.state.value, "score": m.last_score, "shield": m.shield,
+                                "camera": self.health.get("camera"), "quality": self.health.get("quality"),
+                                "detail": self.health.get("detail"), "remote": self.health.get("remote"),
+                                "reason": m.lock_reason})
 
-    def _release(self, cap):
-        if cap is not None:
-            cap.release()
-        return None
+    def _trace(self, ob, acts):
+        p = self.pose
+        e = self.eyes
+        self.trace.write(
+            f"{time.strftime('%H:%M:%S')},{self.monitor.state.value},{int(ob.primary)},{self.track_id or ''},"
+            f"{'' if ob.score is None else round(ob.score, 4)},{self.scorer.fresh_count(ob.t)},{ob.onlookers},"
+            f"{'' if p is None else round(p[0], 1)},{'' if p is None else round(p[1], 1)},"
+            f"{'' if self.seat_sim is None else round(self.seat_sim, 3)},"
+            f"{'' if e is None else round(e[0], 3)},{'' if e is None or e[1] is None else round(e[1], 3)},"
+            f"{'' if e is None else int(e[2])},{ob.quality},{ob.camera},{round(self.latency * 1000)},"
+            f"{' '.join(a.kind + ':' + a.reason for a in acts)}\n")
 
     def _debug(self, frame, faces, score):
-        self.preview = (frame, faces[0] if faces else None)
-        img = frame.copy()
-        for i, f in enumerate(faces):
-            x0, y0 = f.min(0).astype(int)
-            x1, y1 = f.max(0).astype(int)
-            cv2.rectangle(img, (x0, y0), (x1, y1), (0, 200, 0) if i == 0 else (0, 140, 255), 2)
-        txt = f"{self.monitor.state.value}  score={'-' if score is None else f'{score:.3f}'}  faces={len(faces)}  seat={'-' if self.seat_sim is None else f'{self.seat_sim:.2f}'}"
-        if self.pose is not None:
-            txt += f"  pitch={self.pose[0]:.0f} yaw={self.pose[1]:.0f}"
-        cv2.putText(img, txt, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-        self.debug_frame = img
+        """Latest frame and the primary person's landmarks, for the app's eyes-only live view."""
+        prim = self.tracker.tracks.get(self.tracker.primary)
+        self.preview = (frame, prim.pts if prim is not None and not prim.missing else None)

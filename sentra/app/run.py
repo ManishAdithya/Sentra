@@ -65,6 +65,19 @@ def selftest(out_path):
         from periocular.session import Session  # noqa: F401
         from ..engine import Engine  # noqa: F401
         from . import motion, pages, window  # noqa: F401
+        # the security pieces work in this build: protected storage, config validation, the
+        # state machine's fail-safe path and lock confirmation (simulated, nothing is locked)
+        from periocular import securefile
+        from ..config import Config
+        from ..monitor import Observation, PresenceMonitor
+        from .. import winapi
+        obj = {"selftest": [1, 2, 3]}
+        assert securefile.decode(securefile.encode(obj))[0] == obj, "protected storage round trip"
+        assert Config(fps=0).validate().fps >= 1, "config validation"
+        mon = PresenceMonitor(Config(), 0.0)
+        acts = [a.kind for i in range(200) for a in mon.step(Observation(i * 0.25, False, camera="no_frames"))]
+        assert acts == ["lock"], "camera failure must lock"
+        assert winapi.LockRequest(0.0, dry_run=True).attempt(0.0) == "confirmed", "lock request"
         result, code = "ok\n", 0
     except Exception:
         result, code = traceback.format_exc(), 1

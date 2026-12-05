@@ -192,7 +192,7 @@ class ProfilePage(Page):
         go = button("Continue", width=160)
         go.clicked.connect(self._go)
         form = vbox(label("NAME", T.body_font(12, W.Bold), "Faint"), self.name, 14,
-                    label("PIN  (4+ CHARACTERS)", T.body_font(12, W.Bold), "Faint"), self.pin1, 14,
+                    label("PIN  (6+ CHARACTERS)", T.body_font(12, W.Bold), "Faint"), self.pin1, 14,
                     label("CONFIRM PIN", T.body_font(12, W.Bold), "Faint"), self.pin2, spacing=8)
         left = vbox(None, eyebrow, title, sub, 22, form, 10, self.error, 14, hbox(back, go, None), None, spacing=10)
         vis = card()
@@ -220,8 +220,10 @@ class ProfilePage(Page):
         name, a, b = self.name.text().strip(), self.pin1.text, self.pin2.text
         if not name:
             return self.show_error("Enter your name.")
-        if len(a) < 4:
-            return self.show_error("Your PIN needs at least 4 characters.", self.pin1)
+        from ..security import pin_problem
+        problem = pin_problem(a, name)
+        if problem:
+            return self.show_error(problem, self.pin1)
         if a != b:
             self.pin2.clear()
             return self.show_error("The PINs don't match.", self.pin2)
@@ -454,6 +456,7 @@ class HomePage(Page):
     lock_now = Signal()
     pause = Signal(int)
     resume = Signal()
+    present = Signal(int)            # presentation mode for N seconds (0 = end it)
 
     def __init__(self):
         super().__init__()
@@ -462,7 +465,10 @@ class HomePage(Page):
         self.line = label(T.STATE_LINES["off"], T.body_font(15), "Muted")
         self.mode_badge = label("  TEST MODE  ", T.body_font(11, W.Bold))
         self.mode_badge.setStyleSheet(f"color: {T.WARN}; border: 1px solid {T.WARN}; border-radius: 6px; padding: 3px 4px;")
-        head = hbox(vbox(self.eyebrow, self.title, self.line, spacing=2), None, self.mode_badge)
+        self.present_badge = label("  PRESENTING  ", T.body_font(11, W.Bold))
+        self.present_badge.setStyleSheet(f"color: {T.ACCENT}; border: 1px solid {T.ACCENT}; border-radius: 6px; padding: 3px 4px;")
+        self.present_badge.setVisible(False)
+        head = hbox(vbox(self.eyebrow, self.title, self.line, spacing=2), None, self.present_badge, self.mode_badge)
 
         # orb card
         self.orb = StatusOrb(270)
@@ -504,7 +510,15 @@ class HomePage(Page):
         self.resume_btn.clicked.connect(self.resume)
         self.lock_btn = button("Lock now", "Secondary", 130)
         self.lock_btn.clicked.connect(self.lock_now)
-        actions = hbox(self.go, self.pause_btn, self.resume_btn, self.lock_btn, None)
+        self.present_btn = button("Presenting", "Secondary", 140)
+        self.present_btn.setToolTip("Presentation mode: no privacy shield for a while (meetings, demos, "
+                                    "screen sharing). Locking still works as usual.")
+        pmenu = QMenu(self)
+        pmenu.addAction("30 minutes", lambda: self.present.emit(30 * 60))
+        pmenu.addAction("1 hour", lambda: self.present.emit(60 * 60))
+        pmenu.addAction("End presentation mode", lambda: self.present.emit(0))
+        self.present_btn.setMenu(pmenu)
+        actions = hbox(self.go, self.pause_btn, self.resume_btn, self.lock_btn, self.present_btn, None)
 
         self.setLayout(vbox(head, hbox(orb_card, right, spacing=14), actions, spacing=14,
                             margins=(36, 0, 36, 26)))
@@ -517,13 +531,20 @@ class HomePage(Page):
         self.go.style().polish(self.go)
         self.pause_btn.setEnabled(on)
         self.lock_btn.setEnabled(on)
+        self.present_btn.setEnabled(on)
         self.mode_badge.setVisible(dry_run)
         if not on:
             self.set_state("off", None, None)
             self.cam.clear("Camera is off while Sentra isn't guarding")
             self.uptime.set("--", "")
 
-    def set_state(self, state, score, cfg):
+    def set_presenting(self, minutes_left):
+        on = minutes_left is not None
+        self.present_badge.setVisible(on)
+        if on:
+            self.present_badge.setText(f"  PRESENTING · {max(1, minutes_left)} MIN  ")
+
+    def set_state(self, state, score, cfg, info=None):
         color = T.STATE_COLORS.get(state, T.IDLE)
         self.orb.set_state(state)
         self.orb_card.set_tint(None if state == "off" else color)
@@ -532,7 +553,13 @@ class HomePage(Page):
         self.word.setStyleSheet(f"letter-spacing: 6px; color: {color};")
         titles = {"off": "Guarding is off", "paused": "Paused", "locked": "Locked"}
         self.title.setText(titles.get(state, "Guarding"))
-        self.line.setText(T.STATE_LINES.get(state, ""))
+        info = info or {}
+        line = T.STATE_LINES.get(state, "")
+        if state == "camera" and info.get("detail"):
+            line = info["detail"]
+        elif info.get("remote") and state not in ("off", "paused", "locked"):
+            line += "  Remote Desktop session: protection depends on the camera Windows can reach here."
+        self.line.setText(line)
         self.pause_btn.setVisible(state != "paused")
         self.resume_btn.setVisible(state == "paused")
         if cfg is not None:
@@ -541,7 +568,9 @@ class HomePage(Page):
             self.score_val.forget()
             self.score_val.setText("--")
             self.score_val.setStyleSheet(f"color: {T.FAINT};")
-            self.score_cap.setText({"away": "Nobody in view", "off": "Not guarding"}.get(state, "Waiting for a clear look"))
+            hint = T.QUALITY_HINTS.get(info.get("quality", ""), "")
+            self.score_cap.setText({"away": "Nobody in view", "off": "Not guarding", "camera": "No camera picture"}
+                                   .get(state, hint or "Waiting for a clear look"))
         else:
             self.score_val.roll(score, "{:.2f}", 450)
             self.score_val.setStyleSheet(f"color: {color};")
@@ -566,6 +595,9 @@ EVENT_STYLE = {
     "stranger": ("Someone else sat down", T.DANGER),
     "unverified": ("Couldn't confirm it was you", T.WARN),
     "manual": ("Locked from Sentra", T.IDLE),
+    "camera": ("The camera stopped working", T.DANGER),
+    "liveness": ("Blink check not passed", T.DANGER),
+    "asleep": ("Eyes closed for a long time", T.WARN),
 }
 
 
@@ -577,6 +609,23 @@ def describe(ev):
             return f"Would lock: {what.lower()}", "Test mode, screen not locked", col, time_
         sc = ev.get("score")
         return f"Locked: {what.lower()}", (f"Match {sc:.2f}" if sc is not None else "No face in view"), col, time_
+    if e == "sentra_lock_failed":
+        what, _ = EVENT_STYLE.get(ev.get("reason"), (ev.get("reason", "Lock"), T.IDLE))
+        return "Windows didn't lock", f"Tried {ev.get('attempts', 1)} time(s) after: {what.lower()}", T.DANGER, time_
+    if e == "engine_fault":
+        return "Guard stopped unexpectedly", ev.get("action", ""), T.DANGER, time_
+    if e == "camera_restart":
+        return "Camera restarted", "It stopped sending pictures", T.WARN, time_
+    if e == "liveness_challenge":
+        return "Blink check", f"Asked for {ev.get('required')} blinks", T.WARN, time_
+    if e == "presentation":
+        return ("Presentation mode on", f"{ev.get('minutes')} minutes, no privacy shield", T.ACCENT, time_)             if ev.get("on") else ("Presentation mode off", "", T.IDLE, time_)
+    if e == "wake":
+        return "PC woke up", "Confirming it's you again", T.IDLE, time_
+    if e == "verify_throttled":
+        return "Too many attempts", f"Next try allowed in {ev.get('wait_s')} s", T.DANGER, time_
+    if e == "store_corrupt":
+        return "Profile file was damaged", "It was set aside; enrol again to continue", T.DANGER, time_
     if e == "sentra_armed":
         return "Guarding started", f"Confirmed with match {ev.get('score', 0):.2f}" + (" (test mode)" if ev.get("dry_run") else ""), T.ACCENT, time_
     if e == "sentra_stopped":
@@ -702,6 +751,21 @@ class SettingsPage(Page):
             self.sens.addButton(b, i)
             seg.addWidget(b)
         self.sens.idClicked.connect(self._sens)
+        self.onl = QButtonGroup(self)
+        oseg = QHBoxLayout()
+        oseg.setSpacing(0)
+        for i, name in enumerate(("Relaxed", "Balanced", "Strict")):
+            b = QPushButton(name)
+            b.setCheckable(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFixedSize(96, 38)
+            r = "border-top-left-radius: 9px; border-bottom-left-radius: 9px;" if i == 0 else                 "border-top-right-radius: 9px; border-bottom-right-radius: 9px;" if i == 2 else ""
+            b.setStyleSheet(f"QPushButton {{ background: {T.SURFACE_2}; color: {T.MUTED}; border: 1px solid {T.BORDER};"
+                            f" border-radius: 0; {r} min-height: 36px; padding: 0; }}"
+                            f"QPushButton:checked {{ background: {T.SURFACE_3}; color: {T.TEXT}; border-color: #3A404D; }}")
+            self.onl.addButton(b, i)
+            oseg.addWidget(b)
+        self.onl.idClicked.connect(lambda i: self._set("onlooker_sensitivity", i))
         lock = self._section("LOCKING", [
             (self._text("Lock after you leave", "How long the seat must be empty before Windows locks."),
              hbox(self.away, self.away_lbl, spacing=10)),
@@ -715,14 +779,25 @@ class SettingsPage(Page):
         self.dry = Toggle()
         self.dry.toggled.connect(lambda v: self._set("dry_run", v))
         self.camera = QComboBox()
-        self.camera.addItems([f"Camera {i}" for i in range(4)])
+        for i in range(4):
+            self.camera.addItem(f"Camera {i}", i)
         self.camera.setFixedWidth(160)
-        self.camera.currentIndexChanged.connect(lambda i: self._set("camera", i))
+        self.camera.currentIndexChanged.connect(lambda j: self._set("camera", int(self.camera.itemData(j))))
+        self.find_cams = button("Find cameras", "Secondary", 140)
+        self.find_cams.clicked.connect(self._scan_cameras)
+        self.liveness = Toggle()
+        self.liveness.toggled.connect(lambda v: self._set("liveness_checks", v))
         priv = self._section("PRIVACY & BEHAVIOUR", [
             (self._text("Privacy shield", "Cover the screen when someone looks over your shoulder."), self.shield),
+            (self._text("Shoulder-surfing sensitivity", "How readily a second face counts as looking at your "
+                                                        "screen. Strict reacts to people further away or "
+                                                        "turned slightly aside."), oseg),
+            (self._text("Blink checks", "If Sentra hasn't seen you blink for a while, it asks you to. "
+                                        "Makes it much harder to fool with a photo."), self.liveness),
             (self._text("Start with Windows", "Open Sentra when you sign in, ready to confirm it's you."), self.autostart),
             (self._text("Test mode", "Log what would happen instead of locking. Good for trying it out."), self.dry),
-            (self._text("Camera", "Takes effect the next time guarding starts."), self.camera),
+            (self._text("Camera", "Takes effect the next time guarding starts."),
+             hbox(self.find_cams, self.camera, spacing=10)),
         ])
         inner = QWidget()
         inner.setLayout(vbox(prof, lock, priv, None, spacing=14))
@@ -761,11 +836,17 @@ class SettingsPage(Page):
         self.sens.button(idx).setChecked(True)
         self.shield.setChecked(cfg.shield_enabled)
         self.dry.setChecked(cfg.dry_run)
-        self.camera.setCurrentIndex(min(cfg.camera, 3))
+        self.liveness.setChecked(cfg.liveness_checks)
+        self.onl.button(int(cfg.onlooker_sensitivity)).setChecked(True)
+        j = self.camera.findData(cfg.camera)
+        if j < 0:
+            self.camera.addItem(f"Camera {cfg.camera}", cfg.camera)
+            j = self.camera.count() - 1
+        self.camera.setCurrentIndex(j)
         self.autostart.blockSignals(True)
         self.autostart.setChecked(autostart_on)
         self.autostart.blockSignals(False)
-        for t in (self.shield, self.dry, self.autostart):
+        for t in (self.shield, self.dry, self.autostart, self.liveness):
             t.set_knob(1.0 if t.isChecked() else 0.0)
         self.cfg = cfg
 
@@ -782,6 +863,31 @@ class SettingsPage(Page):
 
     def _sens(self, i):
         self._set("stranger_threshold", SENSITIVITY[i][1])
+
+    def _scan_cameras(self):
+        """List the cameras that actually open. Runs off the UI thread; not while guarding,
+        so it never fights the guard for the camera."""
+        if getattr(self, "guarding", False):
+            self.find_cams.setText("Stop guarding first")
+            return
+        from .workers import CameraScan
+        self.find_cams.setEnabled(False)
+        self.find_cams.setText("Looking...")
+        self._scan = CameraScan()
+        self._scan.found.connect(self._cameras_found)
+        self._scan.start()
+
+    def _cameras_found(self, found):
+        self.find_cams.setEnabled(True)
+        self.find_cams.setText("Find cameras")
+        cur = self.cfg.camera if self.cfg else 0
+        cfg, self.cfg = self.cfg, None
+        self.camera.clear()
+        idx = sorted(set(found) | {cur})
+        for i in idx:
+            self.camera.addItem(f"Camera {i}" + ("" if i in found else " (not found)"), i)
+        self.camera.setCurrentIndex(idx.index(cur))
+        self.cfg = cfg
 
     def _autostart(self, on):
         from .. import autostart

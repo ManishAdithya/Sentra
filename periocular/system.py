@@ -6,6 +6,7 @@ import time
 import numpy as np
 
 from . import biohash as bh
+from . import securefile
 from .detect import periocular_crop
 from .features import DeepDescriptor, Projector, describe
 
@@ -38,24 +39,75 @@ class Embedder:
 
 
 class TemplateStore:
-    """JSON store holding ONLY salts + BioHash bit-strings (no images, no raw embeddings)."""
+    """Store holding ONLY salts + BioHash bit-strings (no images, no raw embeddings), plus the
+    failed-attempt counters used to throttle PIN guessing.
 
-    def __init__(self, path=os.path.join(ROOT, "db", "templates.json")):
+    On Windows the file is encrypted for the current user with DPAPI and every write is atomic
+    (see securefile.py). An older plain-JSON store is read as before and migrated on load. A file
+    that can't be read is moved aside (templates.json.corrupt-<time>), never overwritten, and the
+    app starts with an empty store; `recovered_from` then names the file that was set aside."""
+
+    MAX_FREE_FAILS = 5          # failed confirmations allowed before waiting is enforced
+    BASE_WAIT_S, MAX_WAIT_S = 30, 900
+
+    def __init__(self, path=os.path.join(ROOT, "db", "templates.json"), protect=None):
         self.path = path
+        self.protect = securefile.IS_WINDOWS if protect is None else protect
+        self.recovered_from = None
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        data = json.load(open(path)) if os.path.exists(path) else {}
+        data, legacy = {}, False
+        if os.path.exists(path):
+            try:
+                with open(path, "rb") as f:
+                    data, legacy = securefile.decode(f.read())
+            except securefile.StoreCorrupt as e:
+                self.recovered_from = f"{path}.corrupt-{int(time.time())}"
+                os.replace(path, self.recovered_from)
+                data = {}
+                self.log(event="store_corrupt", detail=str(e), moved_to=os.path.basename(self.recovered_from))
         if "users" in data:
             self.db, self.versions = data["users"], data.get("versions", {})
         else:
             self.db, self.versions = data, {u: r.get("version", 1) for u, r in data.items()}
+        self.attempts = data.get("attempts", {}) if "users" in data else {}
+        if legacy and self.db:
+            self.save()                                       # migrate an old plain store
+            self.log(event="store_migrated", protection="dpapi" if self.protect else "checksum")
 
     def save(self):
-        json.dump({"users": self.db, "versions": self.versions}, open(self.path, "w"), indent=2)
+        obj = {"users": self.db, "versions": self.versions, "attempts": self.attempts}
+        raw = securefile.encode(obj, use_dpapi=self.protect)
+        securefile.atomic_write(self.path, raw, check=lambda back: securefile.decode(back))
 
     def log(self, **event):
         event["time"] = time.strftime("%Y-%m-%d %H:%M:%S")
         with open(os.path.join(os.path.dirname(self.path), "audit_log.jsonl"), "a") as f:
             f.write(json.dumps(event) + "\n")
+
+    # ---------- PIN / confirmation throttling ----------
+    def wait_s(self, user, now=None):
+        """Seconds before `user` may try again (0 = now). Waits double with each failure past
+        MAX_FREE_FAILS, from 30 s up to 15 min. Uses the wall clock because it must survive a
+        restart; a same-user attacker can reset it, which the threat model accepts."""
+        a = self.attempts.get(user)
+        if not a:
+            return 0
+        now = time.time() if now is None else now
+        return max(0, int(a.get("until", 0) - now))
+
+    def record_attempt(self, user, ok, now=None):
+        now = time.time() if now is None else now
+        if ok:
+            if self.attempts.pop(user, None) is not None:
+                self.save()
+            return 0
+        a = self.attempts.setdefault(user, {"fails": 0, "until": 0})
+        a["fails"] += 1
+        extra = a["fails"] - self.MAX_FREE_FAILS
+        if extra >= 0:
+            a["until"] = now + min(self.BASE_WAIT_S * 2 ** extra, self.MAX_WAIT_S)
+        self.save()
+        return self.wait_s(user, now)
 
 
 class PeriocularAuth:
@@ -98,6 +150,10 @@ class PeriocularAuth:
         rec = self.store.db.get(user)
         if rec is None:
             return {"accepted": False, "reason": "unknown user", "score": 0.0}
+        wait = self.store.wait_s(user)
+        if wait > 0:
+            self.store.log(event="verify_throttled", user=user, wait_s=wait)
+            return {"accepted": False, "reason": "too many attempts", "score": None, "retry_in": wait}
         seed = bh.derive_seed(pin, bytes.fromhex(rec["salt"]))
         tmpl = bh.from_hex(rec["template"], rec["bits"])
         mean = embeddings.mean(0)
@@ -108,6 +164,7 @@ class PeriocularAuth:
         reason = "ok" if accepted else ("liveness failed" if not live else "biometric mismatch")
         self.store.log(event="verify", user=user, score=round(score, 4), live=live,
                        accepted=accepted, threshold=self.threshold)
+        self.store.record_attempt(user, accepted)
         return {"accepted": accepted, "reason": reason, "score": score, "threshold": self.threshold,
                 "probe": bh.to_hex(probe), "template": rec["template"], "bits": rec["bits"]}
 

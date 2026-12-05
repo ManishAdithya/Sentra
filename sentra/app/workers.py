@@ -9,10 +9,8 @@ from . import widgets
 
 
 def open_camera(index):
-    cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
-    if not cap.isOpened():
-        cap = cv2.VideoCapture(index)
-    return cap
+    from ..camera import open_capture
+    return open_capture(index)
 
 
 class ModelLoader(QThread):
@@ -81,6 +79,18 @@ class CaptureWorker(QThread):
             sess.close()
         result.setdefault("kind", self.mode)
         self.done.emit(result)
+
+
+class CameraScan(QThread):
+    """Which camera indices open and give a picture (Settings > Find cameras)."""
+    found = Signal(list)
+
+    def run(self):
+        from ..camera import list_cameras
+        try:
+            self.found.emit(list_cameras(5))
+        except Exception:
+            self.found.emit([])
 
 
 class EngineBridge(QObject):

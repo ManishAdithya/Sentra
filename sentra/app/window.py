@@ -6,7 +6,7 @@ from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QIcon, QPaint
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QMenu, QStackedWidget, QSystemTrayIcon,
                                QVBoxLayout, QWidget)
 
-from .. import autostart, paths
+from .. import autostart, paths, winapi
 from ..config import Config
 from . import theme as T
 from .pages import (ActivityPage, CapturePage, ExistingPage, HomePage, PinPage, ProfilePage, SettingsPage,
@@ -98,28 +98,26 @@ class Sidebar(QFrame):
         self.user.setText(f"Profile: {user}" if user else "")
 
 
-class Shield(QWidget):
-    """Full-desktop privacy cover. Click hides it for shield_snooze_s."""
+class ShieldPane(QWidget):
+    """The privacy cover for ONE screen. Each screen gets its own window, sized to that
+    screen, so mixed DPI, portrait monitors and screens plugged in later are all covered."""
 
-    def __init__(self, on_click):
+    def __init__(self, owner, screen):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint |
                          Qt.WindowType.Tool)
-        self.on_click = on_click
+        self.owner, self.scr = owner, screen
         self.setWindowOpacity(0.0)
         self.fade = QPropertyAnimation(self, b"windowOpacity", self)
         self.fade.setDuration(220)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def present(self):
-        geo = QRect()
-        for s in QGuiApplication.screens():
-            geo = geo.united(s.geometry())
-        self.setGeometry(geo)
+        self.setScreen(self.scr)
+        self.setGeometry(self.scr.geometry())
         self.show()
         self.raise_()
         self.fade.stop()
         self.fade.setStartValue(self.windowOpacity())
-        self.fade.setEndValue(0.97)
+        self.fade.setEndValue(0.97 if self.owner.mode == "onlooker" else 1.0)
         self.fade.start()
 
     def dismiss(self):
@@ -128,28 +126,126 @@ class Shield(QWidget):
         self.hide()
 
     def mousePressEvent(self, _):
-        self.on_click()
+        self.owner.clicked()
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), QColor(T.BG))
-        prim = QGuiApplication.primaryScreen().geometry()
-        r = getattr(self, "center_rect", None) or QRect(prim.topLeft() - self.geometry().topLeft(), prim.size())
+        r = self.rect()
+        cover = self.owner.mode == "cover"
         logo = svg_pixmap("logo.svg", 96)
         p.drawPixmap(r.center().x() - 48, r.center().y() - 170, logo)
-        p.setPen(QColor(T.WARN))
+        p.setPen(QColor(T.DANGER if cover else T.WARN))
         p.setFont(T.body_font(14, W.Bold))
         p.drawText(QRect(r.left(), r.center().y() - 50, r.width(), 24), Qt.AlignmentFlag.AlignCenter,
-                   "P R I V A C Y   S H I E L D")
+                   "S C R E E N   C O V E R E D" if cover else "P R I V A C Y   S H I E L D")
         p.setPen(QColor(T.TEXT))
-        p.setFont(T.display_font(46, W.Black))
-        p.drawText(QRect(r.left(), r.center().y() - 20, r.width(), 64), Qt.AlignmentFlag.AlignCenter,
-                   "Someone's looking over your shoulder.")
+        p.setFont(T.display_font(42 if r.width() > 1000 else 30, W.Black))
+        p.drawText(QRect(r.left() + 20, r.center().y() - 20, r.width() - 40, 64), Qt.AlignmentFlag.AlignCenter,
+                   "Windows didn't lock." if cover else "Someone's looking over your shoulder.")
         p.setPen(QColor(T.MUTED))
         p.setFont(T.body_font(17))
-        p.drawText(QRect(r.left(), r.center().y() + 52, r.width(), 30), Qt.AlignmentFlag.AlignCenter,
-                   "Your screen comes back when they step away. Click anywhere to dismiss it for a minute.")
+        p.drawText(QRect(r.left() + 20, r.center().y() + 52, r.width() - 40, 60),
+                   Qt.AlignmentFlag.AlignHCenter | Qt.TextFlag.TextWordWrap,
+                   "Sentra is trying again. Look at the camera: the screen comes back once it sees it's you."
+                   if cover else "Your screen comes back when they step away. Click anywhere to dismiss it for a minute.")
+        p.end()
+
+
+class Shield:
+    """All the cover windows together. mode "onlooker" (click to snooze) or "cover" (shown
+    when Windows failed to lock; only the owner's face uncovers it)."""
+
+    def __init__(self, on_click):
+        self.on_click = on_click
+        self.mode = "onlooker"
+        self.shown = False
+        self.panes = {}
+        app = QGuiApplication.instance()
+        app.screenAdded.connect(self._screens_changed)
+        app.screenRemoved.connect(self._screens_changed)
+
+    def _screens_changed(self, *_):
+        for scr in list(self.panes):
+            if scr not in QGuiApplication.screens():
+                self.panes.pop(scr).deleteLater()
+        if self.shown:
+            self.present(self.mode)
+
+    def present(self, mode="onlooker"):
+        self.mode, self.shown = mode, True
+        for scr in QGuiApplication.screens():
+            pane = self.panes.get(scr)
+            if pane is None:
+                pane = self.panes[scr] = ShieldPane(self, scr)
+                scr.geometryChanged.connect(lambda *_: self.shown and self.present(self.mode))
+            pane.present()
+            pane.update()
+
+    def dismiss(self):
+        self.shown = False
+        for pane in self.panes.values():
+            pane.dismiss()
+
+    def isVisible(self):
+        return self.shown
+
+    def clicked(self):
+        if self.mode == "onlooker":
+            self.on_click()
+
+
+class ChallengePrompt(QWidget):
+    """Small always-on-top card: "Blink twice now", with the time left."""
+
+    def __init__(self):
+        super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint |
+                         Qt.WindowType.Tool | Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setFixedSize(420, 120)
+        self.blinks, self.until = 2, 0.0
+        self.timer = QTimer(self, interval=50, timeout=self._tick)
+
+    def start(self, blinks, seconds):
+        self.blinks, self.total, self.until = blinks, seconds, time.monotonic() + seconds
+        g = QGuiApplication.primaryScreen().availableGeometry()
+        self.move(g.center().x() - self.width() // 2, g.bottom() - self.height() - 40)
+        self.show()
+        self.raise_()
+        self.timer.start()
+
+    def stop(self):
+        self.timer.stop()
+        self.hide()
+
+    def _tick(self):
+        if time.monotonic() > self.until + 0.5:
+            self.stop()
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = self.rect().adjusted(2, 2, -2, -2)
+        p.setPen(QColor(T.WARN))
+        p.setBrush(QColor(T.SURFACE))
+        p.drawRoundedRect(r, 18, 18)
+        p.setPen(QColor(T.TEXT))
+        p.setFont(T.display_font(24, W.Black))
+        words = {1: "once", 2: "twice"}.get(self.blinks, f"{self.blinks} times")
+        p.drawText(QRect(r.left(), r.top() + 18, r.width(), 36), Qt.AlignmentFlag.AlignCenter, f"Blink {words} now")
+        p.setPen(QColor(T.MUTED))
+        p.setFont(T.body_font(13))
+        p.drawText(QRect(r.left(), r.top() + 58, r.width(), 22), Qt.AlignmentFlag.AlignCenter,
+                   "Sentra is checking it's really you at the screen.")
+        left = max(0.0, self.until - time.monotonic()) / max(self.total, 0.1)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(T.SURFACE_3))
+        p.drawRoundedRect(r.left() + 30, r.bottom() - 22, r.width() - 60, 6, 3, 3)
+        p.setBrush(QColor(T.WARN))
+        p.drawRoundedRect(r.left() + 30, r.bottom() - 22, int((r.width() - 60) * left), 6, 3, 3)
         p.end()
 
 
@@ -179,7 +275,10 @@ class MainWindow(QWidget):
         self.pending_pin = None
         self.guard_since = None
         self.state = "off"
-        self.snooze_until = 0.0
+        self.snooze_until = 0.0                       # monotonic
+        self.present_until = None                     # monotonic end of presentation mode
+        self.restarts = []                            # monotonic times of watchdog restarts
+        self.scorer = None
         self.hidden_note_shown = False
 
         root = self.root = Backdrop(self)
@@ -199,6 +298,7 @@ class MainWindow(QWidget):
             self.stack.addWidget(page)
         self._wire()
         self.shield = Shield(self._snooze_shield)
+        self.challenge = ChallengePrompt()
         self._make_tray()
         self.preview_timer = QTimer(self, interval=100, timeout=self._tick)
         self.goto("splash")
@@ -226,6 +326,7 @@ class MainWindow(QWidget):
         p["home"].lock_now.connect(lambda: self.engine and self.engine.lock_now())
         p["home"].pause.connect(lambda s: self.engine and self.engine.pause(s))
         p["home"].resume.connect(lambda: self.engine and self.engine.resume())
+        p["home"].present.connect(self._set_presenting)
         p["settings"].switch_profile.connect(self._switch_profile)
         p["settings"].changed.connect(self._settings_changed)
 
@@ -257,6 +358,9 @@ class MainWindow(QWidget):
             return
         self.auth = auth
         users = auth.store.db
+        if auth.store.recovered_from:
+            self.tray.showMessage("Sentra", "Your profile file was damaged and has been set aside. "
+                                  "Please enrol again.", QSystemTrayIcon.MessageIcon.Warning, 8000)
         if self.cfg.user and self.cfg.user in users:
             self._enter_home()
             if self.startup:
@@ -304,6 +408,10 @@ class MainWindow(QWidget):
         self.goto("pin")
 
     def _arm_with_pin(self, pin):
+        wait = self.auth.store.wait_s(self.cfg.user)
+        if wait > 0:
+            self.p["pin"].fail(f"Too many tries. Wait {wait} s before trying again.")
+            return
         self._capture("verify", self.cfg.user, pin)
 
     def _capture(self, mode, user, pin):
@@ -354,7 +462,9 @@ class MainWindow(QWidget):
             self._begin_guard(user, pin, score)
             QTimer.singleShot(1100, self._enter_home)
             return
-        if reason == "liveness failed":
+        if reason == "too many attempts":
+            detail = f"Too many failed tries. Wait {res.get('retry_in', 30)} s, then try again."
+        elif reason == "liveness failed":
             detail = (f"You blinked {res.get('blinks')} time(s); Sentra asked for {res.get('required')}. "
                       "Try again and blink at a normal pace.")
         elif score is not None and score < 0.58:
@@ -371,15 +481,17 @@ class MainWindow(QWidget):
         from ..engine import Engine
         from ..scorer import OwnerScorer
         dim = sum(p.W.shape[1] for p in self.auth.emb.proj.values())
-        scorer = OwnerScorer.from_store(self.auth.store, user, pin, dim, window=self.cfg.window,
-                                        min_window=self.cfg.min_window)
+        if self.engine:                               # never two guards at once
+            self._stop_guard()
+        self.scorer = OwnerScorer.from_store(self.auth.store, user, pin, dim, window=self.cfg.window,
+                                             min_window=self.cfg.min_window, max_age_s=self.cfg.score_max_age_s)
         del pin                                       # only the derived projection is kept
-        self.auth.store.log(event="sentra_armed", user=user, score=round(score or 0, 4), dry_run=self.cfg.dry_run)
-        self.bridge = EngineBridge()
-        self.bridge.event.connect(self._engine_event)
-        self.engine = Engine(self.cfg, self.auth, scorer, user, self.bridge)
-        self.engine.start()
-        self.guard_since = time.time()
+        self.auth.store.log(event="sentra_armed", user=user, score=round(score or 0, 4), dry_run=self.cfg.dry_run,
+                            remote=winapi.is_remote_session())
+        self.restarts = []
+        self._spawn_engine()
+        self.guard_since = time.monotonic()
+        self.p["settings"].guarding = True
         self.p["home"].set_guarding(True, self.cfg.dry_run)
         self._set_state("checking", None)
         self.preview_timer.start()
@@ -391,21 +503,116 @@ class MainWindow(QWidget):
         self.preview_timer.stop()
         eng, self.engine = self.engine, None
         eng.stop()
+        self.scorer = None
         self.shield.dismiss()
+        self.challenge.stop()
+        self.present_until = None
+        self.p["home"].set_presenting(None)
+        self.p["settings"].guarding = False
         self.auth.store.log(event="sentra_stopped", user=self.cfg.user)
         self.guard_since = None
         self.p["home"].set_guarding(False, self.cfg.dry_run)
         self._set_state("off", None)
         self._refresh_tray()
 
-    def _engine_event(self, kind, payload):
-        if kind == "state":
-            self._set_state(payload["state"], payload["score"])
-        elif kind == "shield_on":
-            if self.cfg.shield_enabled and time.time() >= self.snooze_until:
+    def _spawn_engine(self):
+        from ..engine import Engine
+        self.bridge = EngineBridge()
+        self.bridge.event.connect(self._engine_event)
+        self.engine = Engine(self.cfg, self.auth, self.scorer.clone(), self.cfg.user, self.bridge)
+        self.engine.start()
+
+    def _watchdog(self):
+        """The UI never shows "guarding" for an engine that isn't working. A dead or silent
+        engine locks Windows (fail safe) and is restarted at most 3 times in 10 minutes."""
+        eng = self.engine
+        if eng is None:
+            return
+        now = time.monotonic()
+        dead = not eng.thread.is_alive()
+        silent = eng.heartbeat_age(now) > self.cfg.watchdog_s
+        if not (dead or silent):
+            return
+        why = "stopped" if dead else "stopped responding"
+        self.restarts = [r for r in self.restarts if now - r < 600]
+        if self.cfg.dry_run:
+            locked = "test mode, not locked"
+        else:
+            locked = "locked" if winapi.lock_workstation() else "lock failed"
+        eng.stop_evt.set()
+        eng.cam.stop(wait=0.2)
+        if len(self.restarts) < 3:
+            self.restarts.append(now)
+            self.auth.store.log(event="engine_fault", user=self.cfg.user, why=why, action=f"restarted, {locked}",
+                                detail=(eng.error or "")[-300:])
+            self.tray.showMessage("Sentra", f"The guard {why}. Windows was {locked}; guarding restarts.",
+                                  QSystemTrayIcon.MessageIcon.Warning, 6000)
+            self._spawn_engine()
+            self._set_state("checking", None)
+            return
+        self.auth.store.log(event="engine_fault", user=self.cfg.user, why=why, action=f"gave up, {locked}",
+                            detail=(eng.error or "")[-300:])
+        self.engine = eng                              # so _stop_guard tidies up
+        self._stop_guard()
+        self._set_state("fault", None)
+        self.tray.showMessage("Sentra stopped guarding", "The guard kept failing. Your screen is NOT protected. "
+                              "Restart Sentra to try again.", QSystemTrayIcon.MessageIcon.Critical, 10000)
+
+    def _set_presenting(self, seconds):
+        if not self.engine:
+            return
+        if seconds <= 0:
+            if self.present_until is not None:
+                self.auth.store.log(event="presentation", user=self.cfg.user, on=False)
+            self.present_until = None
+            self.p["home"].set_presenting(None)
+            if self.engine.monitor.shield and self.cfg.shield_enabled:
                 self.shield.present()
+        else:
+            self.present_until = time.monotonic() + seconds
+            self.auth.store.log(event="presentation", user=self.cfg.user, on=True, minutes=seconds // 60)
+            self.p["home"].set_presenting(seconds // 60)
+            if self.shield.mode == "onlooker":
+                self.shield.dismiss()
+        self._refresh_tray()
+
+    @property
+    def presenting(self):
+        return self.present_until is not None and time.monotonic() < self.present_until
+
+    def _shield_allowed(self):
+        return self.cfg.shield_enabled and time.monotonic() >= self.snooze_until and not self.presenting
+
+    def _engine_event(self, kind, payload):
+        if self.engine is None or self.sender() is not self.engine.on_event:
+            return                                     # a late event from a stopped or replaced engine
+        if kind == "state":
+            self.engine_info = payload
+            self._set_state(payload["state"], payload["score"])
+            if payload["state"] != "challenge":
+                self.challenge.stop()
+            if payload["state"] in ("lock_failed",) and not (self.shield.shown and self.shield.mode == "cover"):
+                self.shield.present("cover")
+            elif payload["state"] not in ("lock_failed", "locking") and self.shield.mode == "cover" and self.shield.shown:
+                self.shield.dismiss()
+        elif kind == "shield_on":
+            if self._shield_allowed():
+                self.shield.present("onlooker")
         elif kind == "shield_off":
+            if self.shield.mode == "onlooker":
+                self.shield.dismiss()
+        elif kind == "cover_off":
             self.shield.dismiss()
+        elif kind == "lock_failed":
+            self.shield.present("cover")
+            self.tray.showMessage("Sentra", "Windows didn't lock. The screen is covered while Sentra tries again.",
+                                  QSystemTrayIcon.MessageIcon.Critical, 6000)
+        elif kind == "challenge":
+            self.challenge.start(payload["blinks"], payload["seconds"])
+        elif kind == "challenge_done":
+            self.challenge.stop()
+        elif kind == "fault":
+            self._watchdog()
         elif kind == "notice":
             self.tray.showMessage("Sentra", payload, tray_icon(self.state), 4000)
         elif kind == "error":
@@ -414,25 +621,29 @@ class MainWindow(QWidget):
     def _set_state(self, state, score):
         changed = state != self.state
         self.state = state
-        self.p["home"].set_state(state, score, self.cfg)
+        self.p["home"].set_state(state, score, self.cfg, getattr(self, "engine_info", None) if self.engine else None)
         self.sidebar.set_status(state, self.cfg.user)
         self.root.set_tint(T.STATE_COLORS.get(state, T.ACCENT) if state not in ("off", "locked", "paused") else T.ACCENT)
         if changed:
             self._refresh_tray()
 
     def _snooze_shield(self):
-        self.snooze_until = time.time() + self.cfg.shield_snooze_s
+        self.snooze_until = time.monotonic() + self.cfg.shield_snooze_s
         self.shield.dismiss()
 
     def _tick(self):
         home = self.p["home"]
+        self._watchdog()
+        if self.present_until is not None and not self.presenting:
+            self._set_presenting(0)                   # presentation mode ran out
+        elif self.present_until is not None:
+            home.set_presenting(int((self.present_until - time.monotonic()) // 60) + 1)
         if self.engine:
             home.set_preview(self.engine.preview, T.STATE_COLORS.get(self.state, T.ACCENT))
-            s = int(time.time() - self.guard_since)
+            s = int(time.monotonic() - self.guard_since)
             home.uptime.set(f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}", "")
-            if self.engine.monitor.shield and self.cfg.shield_enabled and not self.shield.isVisible() \
-                    and time.time() >= self.snooze_until:
-                self.shield.present()                 # onlooker still there after a snooze
+            if self.engine.monitor.shield and not self.shield.isVisible() and self._shield_allowed():
+                self.shield.present("onlooker")       # onlooker still there after a snooze
         home.locks.set(str(self._locks_today()), "")
 
     def _locks_today(self):
@@ -465,6 +676,7 @@ class MainWindow(QWidget):
         self.t_lock = m.addAction("Lock now", lambda: self.engine and self.engine.lock_now())
         self.t_pause = m.addAction("Pause 15 minutes", lambda: self.engine and self.engine.pause(15 * 60))
         self.t_resume = m.addAction("Resume", lambda: self.engine and self.engine.resume())
+        self.t_present = m.addAction("Presentation mode (30 min)", self._tray_present)
         m.addSeparator()
         m.addAction("Quit Sentra", self.quit)
         self.tray.setContextMenu(m)
@@ -482,6 +694,11 @@ class MainWindow(QWidget):
         self.t_lock.setVisible(on)
         self.t_pause.setVisible(on and self.state != "paused")
         self.t_resume.setVisible(on and self.state == "paused")
+        self.t_present.setVisible(on)
+        self.t_present.setText("End presentation mode" if self.present_until else "Presentation mode (30 min)")
+
+    def _tray_present(self):
+        self._set_presenting(0 if self.present_until else 30 * 60)
 
     def _tray_toggle(self):
         self.bring_to_front()

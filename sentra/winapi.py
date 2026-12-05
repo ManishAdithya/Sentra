@@ -67,6 +67,59 @@ def is_locked():
         user32.CloseDesktop(h)
 
 
+SM_REMOTESESSION = 0x1000
+
+
+def is_remote_session():
+    """True when this session is a Remote Desktop session. The camera then belongs to whichever
+    PC is redirecting it (or none), so Sentra's protection is reported as degraded."""
+    if not IS_WINDOWS:
+        return False
+    return bool(user32.GetSystemMetrics(SM_REMOTESESSION))
+
+
+class LockRequest:
+    """One "lock Windows" request and its confirmation.
+
+    LockWorkStation() only *asks* Windows to lock; it returns before the lock screen is up, and
+    can fail (e.g. locking disabled by policy). The request counts as confirmed only once the
+    session actually reports locked. Use:
+        req = LockRequest(now, confirm_s, retries); req.attempt(); ... req.poll(now)
+    poll() returns "pending", "confirmed" or "failed"."""
+
+    def __init__(self, now, confirm_s=3.0, retries=3, lock=None, locked=None, dry_run=False):
+        self.confirm_s, self.retries, self.dry_run = confirm_s, retries, dry_run
+        self._lock = lock or lock_workstation
+        self._locked = locked or is_locked
+        self.attempts = 0
+        self.sent_at = now
+        self.result = "pending"
+        self.api_ok = None
+
+    def attempt(self, now=None):
+        self.attempts += 1
+        if now is not None:
+            self.sent_at = now
+        if self.dry_run:
+            self.api_ok = True
+            self.result = "confirmed"            # simulated: nothing to wait for
+            return self.result
+        self.api_ok = bool(self._lock())
+        return self.result
+
+    def poll(self, now):
+        if self.result != "pending":
+            return self.result
+        if self._locked():
+            self.result = "confirmed"
+        elif now - self.sent_at >= self.confirm_s:
+            if self.attempts >= self.retries:
+                self.result = "failed"
+            else:
+                self.attempt(now)
+        return self.result
+
+
 def virtual_screen():
     """(x, y, width, height) covering every monitor."""
     if not IS_WINDOWS:

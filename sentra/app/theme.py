@@ -19,10 +19,13 @@ IDLE = "#6B7280"
 STATE_COLORS = {
     "owner": ACCENT, "checking": WARN, "away": WARN, "stranger": DANGER,
     "locked": IDLE, "paused": IDLE, "off": IDLE,
+    "challenge": WARN, "camera": DANGER, "locking": WARN, "lock_failed": DANGER, "fault": DANGER,
 }
 STATE_WORDS = {
     "owner": "YOU", "checking": "CHECKING", "away": "AWAY", "stranger": "SOMEONE ELSE",
     "locked": "LOCKED", "paused": "PAUSED", "off": "OFF",
+    "challenge": "BLINK NOW", "camera": "NO CAMERA", "locking": "LOCKING", "lock_failed": "NOT LOCKED",
+    "fault": "STOPPED",
 }
 STATE_LINES = {
     "owner": "You're at the screen. Sentra is watching your back.",
@@ -32,6 +35,15 @@ STATE_LINES = {
     "locked": "Windows is locked. Unlock as usual and Sentra resumes.",
     "paused": "Guarding is paused. Your screen will not lock on its own.",
     "off": "Guarding is off. Start it to lock your PC when you leave.",
+    "challenge": "Quick check that it's really you: blink as asked.",
+    "camera": "Sentra can't see through the camera, so it can't protect you. Locking soon if it doesn't recover.",
+    "locking": "Locking Windows and waiting for it to confirm.",
+    "lock_failed": "Windows didn't lock. Sentra is covering the screen and trying again.",
+    "fault": "Sentra's guard stopped working. Your screen is NOT protected right now.",
+}
+QUALITY_HINTS = {
+    "dark": "Too dark to see your eyes", "bright": "Too much glare or backlight", "blur": "Picture is blurred",
+    "flat": "Eyes not clear (glasses glare or low contrast)", "small": "Move a little closer",
 }
 
 

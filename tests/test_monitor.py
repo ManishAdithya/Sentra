@@ -12,7 +12,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from sentra.config import Config
 from sentra.monitor import Observation, PresenceMonitor, State
 
-CFG = Config(fps=4, owner_threshold=0.69, stranger_threshold=0.60, away_s=10, stranger_s=3, unverified_s=45, onlooker_s=1.5, onlooker_clear_s=1.0)
+CFG = Config(fps=4, owner_threshold=0.69, stranger_threshold=0.60, away_s=10, stranger_s=3, unverified_s=45, onlooker_s=1.5, onlooker_clear_s=1.0,
+             liveness_checks=False)   # liveness has its own tests in test_hardening.py
 OWNER, STRANGER, MID = 0.80, 0.50, 0.65
 
 
@@ -41,6 +42,8 @@ def test_away_locks_after_away_s():
     acts, _ = run(m, [(False, None, 0)] * 60, t0=t)
     assert kinds(acts) == [("lock", "away")]
     assert abs(acts[0][0] - t - CFG.away_s) < 0.3
+    assert m.state == State.LOCKING                    # requested; LOCKED only once Windows confirms
+    m.mark_locked()
     assert m.state == State.LOCKED
 
 
