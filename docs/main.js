@@ -386,6 +386,24 @@
     addEventListener('resize', update)
   }
 
+  // Follow the mouse with a page-wide glow that leaves links and controls clickable.
+  const spotlight = document.querySelector('.cursor-spotlight')
+  const spotlightMedia = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)')
+  if (spotlight) {
+    const hideSpotlight = () => spotlight.classList.remove('visible')
+    addEventListener('pointermove', (event) => {
+      if (!spotlightMedia.matches || event.pointerType !== 'mouse') {
+        hideSpotlight()
+        return
+      }
+      spotlight.style.transform = `translate3d(${event.clientX}px, ${event.clientY}px, 0) translate(-50%, -50%)`
+      spotlight.classList.add('visible')
+    }, { passive: true })
+    root.addEventListener('pointerleave', hideSpotlight)
+    addEventListener('blur', hideSpotlight)
+    spotlightMedia.addEventListener('change', hideSpotlight)
+  }
+
   // Cards: a soft mint spotlight follows the pointer.
   document.querySelectorAll('.feat, .step, .stat, .grid-card').forEach((card) =>
     card.addEventListener('pointermove', (e) => {

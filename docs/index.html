@@ -89,17 +89,28 @@
   .hero::before { content: ""; position: absolute; inset: -30% -10% auto; height: 900px; pointer-events: none;
                   background: radial-gradient(closest-side at 50% 45%, rgba(47,245,185,.16), transparent 70%); }
   .hero .wrap { position: relative; text-align: center; }
-  .hero h1 { font-size: clamp(46px, 7.4vw, 100px); font-weight: 900; line-height: .94; margin: 20px auto 0; max-width: 1050px; }
+  .hero h1 { font-size: clamp(46px, 7.4vw, 100px); font-weight: 900; line-height: .94; margin: 20px auto 0; max-width: 1050px; text-wrap: balance; }
   .hero h1 .hl { color: var(--accent); }
   .hero .lede { font-size: clamp(18px, 1.6vw, 21px); color: var(--muted); max-width: 680px; margin: 28px auto 0; }
   .hero .ctas { display: flex; gap: 14px; justify-content: center; margin-top: 38px; flex-wrap: wrap; }
   .hero .fine { margin-top: 16px; color: var(--faint); font-size: 14px; }
   .shot { margin: clamp(36px, 5vw, 60px) auto 0; max-width: 1040px; border-radius: 18px; padding: 10px; background: linear-gradient(180deg, #1a1e26, #0d0f13);
           border: 1px solid var(--border); box-shadow: 0 60px 120px -40px rgba(47,245,185,.28), 0 30px 60px -30px #000; }
-  .shot img { border-radius: 12px; }
+  .shot img { width: 100%; height: auto; border-radius: 12px; }
+
+  @media (min-width: 901px) {
+    .hero-layout { display: grid; grid-template-columns: minmax(0, .93fr) minmax(0, 1.07fr); align-items: center; gap: clamp(28px, 4vw, 56px); }
+    .hero-copy { text-align: left; }
+    .hero h1 { font-size: clamp(48px, 5.5vw, 76px); margin-inline: 0; text-wrap: unset; }
+    .hero h1 .hl { display: block; }
+    .hero .lede { font-size: 18px; margin: 22px 0 0; }
+    .hero .ctas { justify-content: flex-start; gap: 10px; margin-top: 26px; }
+    .hero .ctas .btn { padding-inline: 16px; }
+    .hero .shot { margin: 0; }
+  }
 
   /* stats strip */
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--border);
+  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--border);
            border: 1px solid var(--border); border-radius: 18px; overflow: hidden; margin: clamp(32px, 5vw, 56px) 0 0; }
   .stat { background: var(--surface); padding: 28px 26px; }
   .stat b { display: block; font: 800 44px/1 var(--display); letter-spacing: -0.03em; }
@@ -182,7 +193,6 @@
 
   @media (max-width: 980px) {
     nav .links { display: none; }
-    .stats { grid-template-columns: repeat(2, 1fr); }
     .steps, .privacy, .download { grid-template-columns: 1fr; }
     .features { grid-template-columns: 1fr; } .feat, .feat.wide, .feat.shield { grid-column: auto; }
     .feat.shield { grid-template-columns: 1fr; } .feat.shield img { border-left: 0; border-top: 1px solid var(--border); }
@@ -355,6 +365,35 @@
   details[open] p { animation: drop .45s cubic-bezier(.2,.8,.2,1); }
   @keyframes drop { from { opacity: 0; transform: translateY(-8px); } }
 
+  @media (prefers-reduced-motion: no-preference) {
+    .hero .shot { translate: 0 20px; transition: opacity .8s ease .35s, translate .8s cubic-bezier(.2,.8,.2,1) .35s; }
+    html:not(.intro-hold) .hero .shot { translate: 0; }
+    .head .eyebrow::after { content: ""; display: inline-block; width: 24px; height: 1px; margin-inline-start: 10px;
+      vertical-align: middle; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform .45s ease .16s; }
+    .head.in .eyebrow::after { transform: scaleX(1); }
+
+    @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+      .faq details { interpolate-size: allow-keywords; }
+      .faq details::details-content { height: 0; overflow: hidden; opacity: 0;
+        transition: height .32s cubic-bezier(.2,.8,.2,1), opacity .24s ease, content-visibility .32s allow-discrete; }
+      .faq details[open]::details-content { height: auto; opacity: 1; }
+      .faq details[open] p { animation: none; }
+    }
+  }
+
+  .cursor-spotlight { display: none; }
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    .cursor-spotlight { display: block; position: fixed; z-index: 11; top: 0; left: 0; width: 320px; height: 320px;
+      pointer-events: none; border-radius: 50%; opacity: 0; transition: opacity .2s ease;
+      background: radial-gradient(circle, rgba(47,245,185,.13), rgba(47,245,185,.045) 42%, transparent 72%); }
+    html:not(.intro-hold) .cursor-spotlight.visible { opacity: 1; }
+
+    .hero .shot { rotate: 1 -2 0 0deg;
+      transition: opacity .8s ease .35s, translate .8s cubic-bezier(.2,.8,.2,1) .35s, rotate .45s cubic-bezier(.2,.8,.2,1), border-color .3s ease, box-shadow .4s ease; }
+    .hero .shot:hover { rotate: 1 -2 0 4deg; border-color: rgba(47,245,185,.45);
+      box-shadow: 0 30px 70px -24px rgba(47,245,185,.35), 0 24px 55px -30px #000; }
+  }
+
   .download::after { content: ""; position: absolute; width: 520px; height: 520px; right: -160px; top: -220px; border-radius: 50%; pointer-events: none;
     border: 1px solid rgba(47,245,185,.18); box-shadow: 0 0 0 60px rgba(47,245,185,.03), 0 0 0 130px rgba(47,245,185,.02); animation: spin 40s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -370,6 +409,8 @@
 </style>
 </head>
 <body>
+
+<div class="cursor-spotlight" aria-hidden="true"></div>
 
 <div class="ix" id="intro">
   <div class="ix-stage" id="ix-stage" aria-hidden="true"></div>
@@ -388,26 +429,28 @@
 
 <header class="hero">
   <div class="wrap">
-    <div class="focus" id="pill"><i class="fc tl"></i><i class="fc tr"></i><i class="fc bl"></i><i class="fc br"></i><span class="pill-text">Automatic screen lock for <b>Windows</b></span></div>
-    <h1 class="words">Step away. <span class="hl">Sentra locks your PC.</span></h1>
-    <p class="lede reveal" style="--d:.2s">Sentra uses your webcam to recognise the area around your eyes. It locks Windows
-      when you step away or when it detects someone else at your desk. It works with a mask, and all camera processing
-      happens on your PC.</p>
-    <div class="ctas reveal" style="--d:.3s">
-      <a class="btn primary" href="#download">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
-        Download for Windows</a>
-      <a class="btn ghost" href="https://github.com/ManishAdithya/sentra">
-        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.17.08 1.78 1.2 1.78 1.2 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
-        View source on GitHub</a>
+    <div class="hero-layout">
+      <div class="hero-copy">
+        <div class="focus" id="pill"><i class="fc tl"></i><i class="fc tr"></i><i class="fc bl"></i><i class="fc br"></i><span class="pill-text">Automatic screen lock for <b>Windows</b></span></div>
+        <h1 class="words">Your screen’s <span class="hl">SENTINEL</span></h1>
+        <p class="lede reveal" style="--d:.2s">Sentra uses your webcam to verify your identity from the area around your eyes.
+          It locks your Windows session when you leave your desk or when it detects an unfamiliar person in your seat.
+          Recognition works with a mask, and Sentra processes webcam frames locally.</p>
+        <div class="ctas reveal" style="--d:.3s">
+          <a class="btn primary" href="#download">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
+            Download for Windows</a>
+          <a class="btn ghost" href="https://github.com/ManishAdithya/sentra">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.17.08 1.78 1.2 1.78 1.2 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+            View source on GitHub</a>
+        </div>
+        <p class="fine reveal" style="--d:.4s">Free · Windows 10 and 11 (64-bit) · Built-in or USB webcam · No account required</p>
+      </div>
+      <div class="shot fade"><div class="scanline"></div><img src="img/home_owner.png" width="1400" height="925" alt="Sentra's Guard screen: a green eye orb reading YOU, a 0.79 match score, and a live view showing only the eye band"></div>
     </div>
-    <p class="fine reveal" style="--d:.4s">Free · Windows 10 and 11 (64-bit) · Built-in or USB webcam · No account required</p>
-    <div class="shot fade"><div class="scanline"></div><img src="img/home_owner.png" alt="Sentra's Guard screen: a green eye orb reading YOU, a 0.79 match score, and a live view showing only the eye band"></div>
 
     <div class="stats">
-      <div class="stat"><b data-to="3">~<span class="num">3</span><em>s</em></b><span>to lock after detecting an unfamiliar person</span></div>
       <div class="stat"><b data-to="10"><span class="num">10</span><em>s</em></b><span>default walk-away delay, adjustable from 5 to 60 seconds</span></div>
-      <div class="stat"><b data-to="12.4"><span class="num">12.4</span><em>%</em></b><span>equal error rate in a benchmark with simulated masks</span></div>
       <div class="stat"><b data-to="0"><span class="num">0</span></b><span>photos saved. Your profile uses a revocable 1024-bit code.</span></div>
     </div>
   </div>
@@ -417,9 +460,9 @@
   <div class="wrap">
     <div class="head">
       <div class="eyebrow">Why Sentra</div>
-      <h2 style="margin-top:16px">Your chair can be occupied while you’re away.</h2>
-      <p>Imagine stepping away with your phone still on the desk. If someone takes your seat before Windows locks,
-        Sentra checks whether the person at the screen matches your profile and locks the PC if the mismatch persists.</p>
+      <h2 style="margin-top:16px">Identity verification for your Windows session</h2>
+      <p>Sentra checks whether the person in front of the screen matches your enrolled profile. If someone takes your seat
+        while your session is unlocked, Sentra locks Windows when the mismatch persists, even if your phone remains at your desk.</p>
     </div>
     <div class="compare">
       <table>
@@ -438,15 +481,15 @@
   <div class="wrap">
     <div class="head">
       <div class="eyebrow">How it works</div>
-      <h2 style="margin-top:16px">Create a profile and turn on guarding.</h2>
+      <h2 style="margin-top:16px">Enrolment, verification and automatic locking</h2>
     </div>
     <div class="steps">
       <div class="step"><img src="img/enrol.png" alt="Enrolment screen capturing the eye region"><span class="n">01 · ENROL</span>
-        <h3>Create your profile</h3><p>Choose a Sentra PIN and look at the webcam. Sentra uses 20 views of the area around your eyes to create your profile’s biometric code.</p></div>
+        <h3>Enrol your profile</h3><p>Set a Sentra PIN and look at the webcam. Sentra uses 20 frames of your eye region to generate a biometric code for your profile.</p></div>
       <div class="step"><img src="img/blink.png" alt="Liveness check asking the user to blink twice"><span class="n">02 · CONFIRM</span>
-        <h3>Confirm it’s you</h3><p>Enter your Sentra PIN and follow the blink prompt. Sentra checks your response and matches the area around your eyes to your profile before guarding begins.</p></div>
+        <h3>Verify your identity</h3><p>Enter your Sentra PIN and follow the blink prompt. Sentra verifies your response and compares your eye region with your enrolled profile before guarding begins.</p></div>
       <div class="step"><img src="img/home_stranger.png" alt="Guard screen in red: someone else detected"><span class="n">03 · GUARD</span>
-        <h3>Let Sentra guard your screen</h3><p>Sentra runs in the system tray and locks Windows if you step away or it detects someone else in your seat. Guarding resumes when you unlock Windows.</p></div>
+        <h3>Guard your session</h3><p>Sentra runs in the Windows system tray. It locks your session if you leave your desk or if it detects an unfamiliar person in your seat. Guarding resumes when you unlock Windows.</p></div>
     </div>
   </div>
 </section>
@@ -529,24 +572,24 @@
 
 <section id="faq">
   <div class="wrap">
-    <div class="head"><div class="eyebrow">FAQ</div><h2 style="margin-top:16px">Using Sentra day to day</h2></div>
+    <div class="head"><div class="eyebrow">FAQ</div><h2 style="margin-top:16px">Frequently asked questions</h2></div>
     <div class="faq">
       <details><summary>How do I unlock my PC after Sentra locks it?</summary>
-        <p>Use your usual Windows PIN, password or Windows Hello. Your Sentra PIN is for confirming your identity when you start guarding.</p></details>
-      <details><summary>What happens if I look down at my phone?</summary>
-        <p>Sentra skips frames it can’t score reliably and checks whether your seat still looks occupied. If Sentra goes too long
-          without confirming it’s you, it locks Windows. You can pause guarding from the system tray.</p></details>
-      <details><summary>How does Sentra check for a real person during setup?</summary>
-        <p>When you start guarding, Sentra asks you to blink a random number of times. The prompt is designed to catch static
-          photos. In testing, one out of 100 simulated photo attacks passed the blink check.</p></details>
-      <details><summary>What happens to my webcam feed?</summary>
-        <p>Sentra processes frames in memory on your PC and discards them. It saves your 1024-bit biometric code, settings and
-          activity log locally.</p></details>
+        <p>Sign in with your Windows PIN, password or Windows Hello. Sentra uses its own PIN to verify your identity when you start guarding.</p></details>
+      <details><summary>Will Sentra lock my session if I look down?</summary>
+        <p>Sentra skips frames it cannot score reliably and checks whether your seat is still occupied. It locks your session if
+          it cannot verify your identity for an extended period. You can pause guarding from the system tray.</p></details>
+      <details><summary>How does the blink check protect against photos?</summary>
+        <p>Before guarding begins, Sentra prompts you to blink a randomly selected number of times. This check is designed
+          to detect attempts to verify using a still image. In testing, one of 100 simulated photo attacks passed the check.</p></details>
+      <details><summary>How does Sentra process webcam data?</summary>
+        <p>Sentra processes webcam frames in memory on your PC and discards them after processing. It stores your 1024-bit
+          biometric code, settings and activity log locally.</p></details>
       <details><summary>How well does recognition work with a mask?</summary>
-        <p>On the public LFW benchmark, the eye-region model had an equal error rate of 11.7% on uncovered faces and 12.4%
-          with simulated masks. In everyday use, Sentra averages match scores across several frames before making a decision.</p></details>
-      <details><summary>Where did Sentra start?</summary>
-        <p>Sentra grew out of a course project on identifying people by the area around their eyes. The GitHub repository includes
+        <p>In an evaluation using the LFW dataset, the eye-region model achieved an equal error rate of 11.7% on uncovered
+          faces and 12.4% with simulated masks. During guarding, Sentra averages match scores across several frames.</p></details>
+      <details><summary>Where can I find the research behind Sentra?</summary>
+        <p>Sentra originated as a course project on biometric verification using the eye region. The GitHub repository contains
           the research code, evaluation results and figures.</p></details>
     </div>
   </div>
