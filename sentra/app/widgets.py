@@ -68,7 +68,8 @@ def bgr_to_qimage(bgr, mirror=True):
 
 # ---------------------------------------------------------------- status orb
 class StatusOrb(QWidget):
-    """Animated eye-orb: breathing glow, rotating scan arcs, state colour, word in the middle."""
+    """Animated eye-orb: breathing glow, rotating scan arcs, state colour and a particle eye that
+    blinks, looks around, scans while checking and narrows at a stranger."""
 
     def __init__(self, size=300):
         super().__init__()
@@ -79,7 +80,11 @@ class StatusOrb(QWidget):
         self.t0 = time.time()
         self.changed_at = 0.0
         self.born = time.time()
-        self.timer = QTimer(self, interval=16, timeout=self.update)
+        self.eye = None
+        self._open = 0.1
+        self._blink_at = 0.0
+        self._next_blink = time.time() + 2.0
+        self.timer = QTimer(self, interval=28, timeout=self.update)
         self.timer.start()
 
     def showEvent(self, e):
@@ -159,29 +164,38 @@ class StatusOrb(QWidget):
         # core disc
         core = w * 0.27
         cg = QRadialGradient(QPointF(cx, cy - core * 0.3), core * 1.3)
-        cg.setColorAt(0, QColor("#1C2029"))
-        cg.setColorAt(1, QColor("#0C0E12"))
+        cg.setColorAt(0, QColor("#161A21"))
+        cg.setColorAt(1, QColor("#08090C"))
         p.setPen(QPen(T.qc(col.name(), 120), 1.5))
         p.setBrush(cg)
         p.drawEllipse(QPointF(cx, cy), core, core)
 
-        # eye mark inside
-        ew, eh = core * 1.1, core * 0.62
-        path = QPainterPath()
-        path.moveTo(cx - ew / 2, cy)
-        path.cubicTo(cx - ew / 4, cy - eh / 1.15, cx + ew / 4, cy - eh / 1.15, cx + ew / 2, cy)
-        path.cubicTo(cx + ew / 4, cy + eh / 1.15, cx - ew / 4, cy + eh / 1.15, cx - ew / 2, cy)
-        pen = QPen(col, 3.2)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(path)
-        iris = eh * 0.34 * (0.92 + 0.08 * breathe)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(col)
-        p.drawEllipse(QPointF(cx, cy), iris, iris)
-        p.setBrush(QColor("#0C0E12"))
-        p.drawEllipse(QPointF(cx, cy), iris * 0.4, iris * 0.4)
+        # the particle eye, behaving like the state it shows
+        from .particles import ParticleEye, W as EW, H as EH
+        if self.eye is None:
+            self.eye = ParticleEye(density=0.5, hud=False, brow=False, seed=9)
+        st = self.state
+        tnow = time.time()
+        if live and tnow > self._next_blink and st in ("owner", "checking"):
+            self._blink_at, self._next_blink = tnow, tnow + 3.5 + (hash(int(tnow)) % 40) / 10
+        b = (tnow - self._blink_at) / 0.3
+        blink = math.sin(math.pi * b) if 0 < b < 1 else 0.0
+        target_open = 0.1 if not live else 1.0
+        self._open += (target_open - self._open) * min(1.0, dt_ * 6)
+        if st == "away":
+            look = (0.9 * math.sin(now * 0.7), 0.25 * math.sin(now * 1.1))
+        elif st == "stranger":
+            look = (0.25 * math.sin(now * 7), 0.08 * math.cos(now * 5))
+        else:
+            look = (0.35 * math.sin(now * 0.45), 0.1 * math.sin(now * 0.33))
+        scan = None
+        if st == "checking":
+            s = (now % 1.4) / 1.4
+            scan = EH * 1.2 - s * EH * 2.4
+        pupil = 0.78 if st == "stranger" else 1.0 + 0.08 * breathe
+        self.eye.render(p, cx, cy, core * 0.98 / EW, col, t=now, open_=self._open * (1 - 0.95 * blink), look=look,
+                        pupil=pupil, scan=scan, alpha=1.0 if live else 0.55, yaw=0.1 * math.sin(now * 0.4),
+                        size=2.1)
         p.end()
 
 

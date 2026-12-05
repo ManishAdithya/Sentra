@@ -139,7 +139,7 @@ def main():
         win.grab().save(os.path.join(OUT, f"{name}.png"))
         print("saved", name)
 
-    shot("splash", 3.6)
+    shot("splash", 4.4)
     win.p["welcome"].set_has_users(True)
     win.goto("welcome"); shot("welcome")
     pr = win.p["profile"]

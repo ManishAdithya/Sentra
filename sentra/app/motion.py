@@ -449,8 +449,8 @@ def reveal(widgets, delay=0, step=45, ms=520, dy=22):
 
 # ---------------------------------------------------------------- page transitions
 class Curtain(QWidget):
-    """Covers the window with a snapshot of the old screen and takes it away: a quick fade-and-lift
-    between pages, or an iris that opens from the centre after the intro."""
+    """Covers the window with a snapshot of the old screen and takes it away: a scan line that
+    sweeps down between pages, a quick fade-and-lift, or an iris that opens after the intro."""
 
     def __init__(self, parent, pixmap, style="fade", done=None):
         super().__init__(parent)
@@ -460,8 +460,9 @@ class Curtain(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         self.show()
         self.raise_()
-        _tween(self, 0, 1, 700 if style == "iris" else 240, self._step,
-               QEasingCurve.Type.InOutCubic if style == "iris" else QEasingCurve.Type.OutCubic, self._end)
+        ms = {"iris": 700, "scan": 480}.get(style, 240)
+        curve = QEasingCurve.Type.OutCubic if style == "fade" else QEasingCurve.Type.InOutCubic
+        _tween(self, 0, 1, ms, self._step, curve, self._end)
 
     def _step(self, v):
         self.k = v
@@ -489,6 +490,26 @@ class Curtain(QWidget):
             p.setPen(QPen(T.qc(T.ACCENT, int(220 * (1 - self.k))), 3))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(r.center(), radius, radius)
+        elif self.style == "scan":
+            # a scan line sweeps down; the new page is behind it, the old one below it
+            r = QRectF(self.rect())
+            y = r.height() * self.k
+            p.setClipRect(QRectF(0, y, r.width(), r.height() - y))
+            p.setOpacity(1 - 0.35 * self.k)
+            p.drawPixmap(0, 0, self.pm)
+            p.setOpacity(1)
+            p.setClipping(False)
+            a = math.sin(math.pi * self.k)
+            g = QLinearGradient(0, y - 90, 0, y)
+            g.setColorAt(0, T.qc(T.ACCENT, 0))
+            g.setColorAt(1, T.qc(T.ACCENT, int(40 * a)))
+            p.fillRect(QRectF(0, y - 90, r.width(), 90), g)
+            beam = QLinearGradient(0, 0, r.width(), 0)
+            beam.setColorAt(0, T.qc(T.ACCENT, 0))
+            beam.setColorAt(0.5, T.qc(T.ACCENT, int(255 * a)))
+            beam.setColorAt(1, T.qc(T.ACCENT, 0))
+            p.setPen(QPen(beam, 2))
+            p.drawLine(QPointF(0, y), QPointF(r.width(), y))
         else:
             p.setOpacity(1 - self.k)
             p.drawPixmap(0, int(-10 * self.k), self.pm)
@@ -497,16 +518,23 @@ class Curtain(QWidget):
 
 # ---------------------------------------------------------------- launch intro
 class Intro(QWidget):
-    """The launch intro, in the website's words: an eye draws itself, gets read by a scan line,
-    blinks to show it's live, then the brackets close in and it settles into the Sentra logo
-    above the wordmark while the models load."""
-    LENGTH = 3.4                                             # seconds before the app may move on
+    """The launch intro, in the website's words. A short boot log types itself out while the
+    models load, then the particle eye opens, a scan line reads it, it blinks to show it's live,
+    and the brackets close in as it folds into the Sentra logo above the wordmark."""
+    LENGTH = 3.9                                             # seconds before the app may move on
+    BOOT = (("SENTRA  //  SECURE BOOT", None, None),
+            ("interface", "ok", T.ACCENT),
+            ("camera driver", "ready", T.ACCENT),
+            ("face landmarker  ·  478 pts", "ok", T.ACCENT),
+            ("liveness challenge", "armed", T.WARN),
+            ("template vault  ·  1024 bits", "sealed", T.ACCENT))
 
     def __init__(self):
         super().__init__()
         self.t0 = time.time()
         self.status = "Loading recognition models..."
         self.error = None
+        self.eye = None
         self.timer = QTimer(self, interval=16, timeout=self.update)
         self.timer.start()
 
@@ -522,23 +550,13 @@ class Intro(QWidget):
     def fail(self, msg):
         self.error = f"Couldn't start: {msg}"
 
-    def _eye(self, cx, cy, w, h):
-        up, lo = QPainterPath(), QPainterPath()
-        up.moveTo(cx - w / 2, cy)
-        up.cubicTo(cx - w * 0.28, cy - h * 0.68, cx + w * 0.28, cy - h * 0.68, cx + w / 2, cy)
-        lo.moveTo(cx - w / 2, cy)
-        lo.cubicTo(cx - w * 0.28, cy + h * 0.68, cx + w * 0.28, cy + h * 0.68, cx + w / 2, cy)
-        return up, lo
+    def hideEvent(self, e):
+        self.timer.stop()                                    # nothing to animate once the app moved on
+        super().hideEvent(e)
 
-    @staticmethod
-    def _partial(path, frac):
-        out = QPainterPath()
-        n = 60
-        m = max(1, int(n * clamp(frac)))
-        out.moveTo(path.pointAtPercent(0))
-        for i in range(1, m + 1):
-            out.lineTo(path.pointAtPercent(i / n))
-        return out
+    def showEvent(self, e):
+        self.timer.start()
+        super().showEvent(e)
 
     def _logo(self, size):
         if getattr(self, "_logo_pm", None) is None or self._logo_size != size:
@@ -546,98 +564,105 @@ class Intro(QWidget):
             self._logo_pm, self._logo_size = svg_pixmap("logo.svg", size), size
         return self._logo_pm
 
+    def _boot(self, p, t, W_, H_):
+        """Typed boot log on the left, fading as the eye takes over."""
+        fade = 1 - out_cubic((t - 1.05) / 0.4)
+        if fade <= 0:
+            return
+        mono = QFont("Cascadia Mono")
+        if not QFontMetrics(mono).inFontUcs4(ord("A")):
+            mono = QFont("Consolas")
+        mono.setPixelSize(13)
+        mono.setStyleHint(QFont.StyleHint.Monospace)
+        p.setFont(mono)
+        fm = QFontMetrics(mono)
+        x0, y0, lh = 64, H_ - 64 - len(self.BOOT) * 24, 24
+        for i, (txt, res, col) in enumerate(self.BOOT):
+            k = clamp((t - 0.05 - i * 0.13) / 0.12)
+            if k <= 0:
+                break
+            y = y0 + i * lh
+            p.setOpacity(fade * k)
+            if res is None:
+                f = QFont(mono)
+                f.setBold(True)
+                f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2)
+                p.setFont(f)
+                p.setPen(QColor(T.TEXT))
+                p.drawText(QPointF(x0, y), txt)
+                p.setFont(mono)
+                continue
+            shown = txt[:max(1, int(len(txt) * clamp(k * 1.4)))]
+            p.setPen(QColor(T.MUTED))
+            p.drawText(QPointF(x0, y), f">  {shown}")
+            dots_x = x0 + fm.horizontalAdvance(">  " + txt) + 10
+            end_x = x0 + 330
+            if k >= 1:
+                p.setPen(QColor("#2C3240"))
+                p.drawText(QPointF(dots_x, y), "." * max(0, int((end_x - dots_x) / fm.horizontalAdvance("."))))
+                p.setPen(QColor(col))
+                p.drawText(QPointF(end_x + 8, y), res.upper())
+        p.setOpacity(1)
+
     def paintEvent(self, _):
+        from .particles import ParticleEye, W as EW, H as EH
+        if self.eye is None:
+            self.eye = ParticleEye(density=1.0)
         t = self.elapsed()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         W_, H_ = self.width(), self.height()
         cx = W_ / 2
-        # the eye rises and shrinks into the logo position once read
-        shrink = in_out((t - 2.35) / 0.6)
-        scale = 1 - 0.55 * shrink
-        cy = H_ * 0.46 - 120 * shrink
-        ew, eh = 340 * scale, 190 * scale
         mint = QColor(T.ACCENT)
 
+        # the eye folds up into the logo position once it has been read
+        shrink = in_out((t - 2.75) / 0.6)
+        base_scale = min(W_ / 30, H_ / 19)
+        scale = base_scale * (1 - 0.82 * shrink)
+        cy = H_ * 0.46 - 120 * shrink
+
         # glow behind the eye
-        glow = QRadialGradient(QPointF(cx, cy), 320 * scale + 60)
-        glow.setColorAt(0, T.qc(T.ACCENT, int(60 * out_cubic(t / 0.9))))
+        glow = QRadialGradient(QPointF(cx, cy), 340 * (1 - 0.5 * shrink) + 40)
+        glow.setColorAt(0, T.qc(T.ACCENT, int(52 * out_cubic((t - 0.8) / 0.9))))
         glow.setColorAt(1, T.qc(T.ACCENT, 0))
         p.fillRect(self.rect(), glow)
 
-        # the eye hands over to the logo: it fades as the logo settles in the same spot
-        LOGO = 120
-        logo_k = out_cubic((t - 2.7) / 0.35)
-        eye_a = 1 - out_cubic((t - 2.55) / 0.3)
+        self._boot(p, t, W_, H_)
 
-        # blink: squash the eye vertically for a moment
-        b = clamp((t - 1.95) / 0.3)
-        squash = 1 - 0.94 * math.sin(math.pi * b) if 0 < b < 1 else 1.0
-        p.save()
-        p.setOpacity(eye_a)
-        p.translate(cx, cy)
-        p.scale(1, squash)
-        p.translate(-cx, -cy)
-        up, lo = self._eye(cx, cy, ew, eh)
-        almond = QPainterPath(up)
-        almond.connectPath(lo.toReversed())
-        fill_k = out_cubic((t - 0.55) / 0.4)
-        if fill_k > 0:
-            p.fillPath(almond, T.qc("#0F1A17", int(255 * fill_k)))
-        # iris
-        ik = out_back((t - 0.65) / 0.55)
-        if ik > 0:
-            p.save()
-            p.setClipPath(almond)
-            r = eh * 0.33 * ik
-            p.setPen(QPen(T.qc(T.ACCENT, 110), 2))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(QPointF(cx, cy), r * 1.17, r * 1.17)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(mint)
-            p.drawEllipse(QPointF(cx, cy), r, r)
-            p.setPen(QPen(QColor("#0A7F60"), 2))
-            for i in range(28):
-                a = i / 28 * math.tau
-                p.drawLine(QPointF(cx + math.cos(a) * r * 0.48, cy + math.sin(a) * r * 0.48),
-                           QPointF(cx + math.cos(a) * r * 0.9, cy + math.sin(a) * r * 0.9))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor("#04140F"))
-            p.drawEllipse(QPointF(cx, cy), r * 0.44, r * 0.44)
-            p.setBrush(QColor("#E9FFF7"))
-            p.drawEllipse(QPointF(cx + r * 0.27, cy - r * 0.29), r * 0.14, r * 0.14)
-            p.restore()
-        # lids draw on
-        for path, d0 in ((up, 0.05), (lo, 0.15)):
-            fr = out_cubic((t - d0) / 0.75)
-            if fr <= 0:
-                continue
-            part = self._partial(path, fr)
-            for wdt, al in ((14, 40), (7, 90), (4, 255)):
-                pen = QPen(T.qc(T.ACCENT, al), wdt * max(scale, 0.6))
-                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        # the particle eye: fades in shut, opens, gets scanned, blinks, then hands over to the logo
+        LOGO = 120
+        logo_k = out_cubic((t - 3.1) / 0.35)
+        eye_a = out_cubic((t - 0.85) / 0.5) * (1 - out_cubic((t - 2.95) / 0.3))
+        if eye_a > 0.01:
+            opening = out_cubic((t - 1.0) / 0.55)
+            b = clamp((t - 2.35) / 0.3)
+            blink = math.sin(math.pi * b) if 0 < b < 1 else 0.0
+            s = clamp((t - 1.45) / 0.8)
+            scan = (EH * 1.5 - in_out(s) * EH * 3.0) if 0 < s < 1 else None
+            look = (0.35 * math.sin(t * 1.3), 0.12 * math.sin(t * 0.9)) if t < 2.3 else (0.0, 0.0)
+            self.eye.render(p, cx, cy, scale, mint, t=t, open_=opening * (1 - 0.96 * blink), look=look,
+                            pupil=1.0 + 0.12 * math.sin(t * 2), scan=scan, alpha=eye_a,
+                            hud=eye_a * out_cubic((t - 1.2) / 0.5), yaw=0.18 * (1 - out_cubic((t - 0.9) / 1.6)),
+                            size=1.0)
+            if scan is not None:                              # the scan beam itself
+                y = cy - scan * scale
+                a = math.sin(math.pi * s)
+                g = QLinearGradient(0, y - 40, 0, y)
+                g.setColorAt(0, T.qc(T.ACCENT, 0))
+                g.setColorAt(1, T.qc(T.ACCENT, int(46 * a)))
+                half = EW * scale + 70
+                p.fillRect(QRectF(cx - half, y - 40, half * 2, 40), g)
+                pen = QPen(T.qc(T.ACCENT, int(230 * a)), 2)
                 p.setPen(pen)
-                p.drawPath(part)
-        # landmarks pop along the lids
-        for i in range(1, 9):
-            for path in (up, lo):
-                k = out_back((t - 1.05 - i * 0.035) / 0.3)
-                fade = 1 - clamp((t - 2.3) / 0.25)
-                if k <= 0 or fade <= 0:
-                    continue
-                pt = path.pointAtPercent(i / 9)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(T.qc(T.TEXT, int(255 * fade)))
-                p.drawEllipse(pt, 4 * k, 4 * k)
-        p.restore()
+                p.drawLine(QPointF(cx - half, y), QPointF(cx + half, y))
 
         # corner brackets fly in around the eye, then close in to become the logo's brackets
-        bk = out_back((t - 0.95) / 0.45)
+        bk = out_back((t - 1.15) / 0.45)
         bfade = 1 - logo_k
         if bk > 0 and bfade > 0:
-            half = LOGO * 21 / 64                               # where the logo's brackets sit
+            half = LOGO * 21 / 64
             lerp = lambda a, b: a + (b - a) * shrink
-            bw, bh = lerp(ew / 2 + 50, half), lerp(eh / 2 + 46, half)
+            bw, bh = lerp(EW * base_scale + 56, half), lerp(EH * base_scale * 1.25 + 40, half)
             arm = lerp(34, LOGO * 11 / 64)
             col = mix(T.TEXT, T.ACCENT, shrink)
             col.setAlpha(int(230 * bfade))
@@ -645,13 +670,12 @@ class Intro(QWidget):
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             p.setPen(pen)
             for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
-                off = (1 - bk) * 50
+                off = (1 - bk) * 60
                 x, y = cx + sx * (bw + off), cy + sy * (bh + off)
                 p.drawLine(QPointF(x, y), QPointF(x - sx * arm, y))
                 p.drawLine(QPointF(x, y), QPointF(x, y - sy * arm))
-        # the logo itself, popping in where the brackets closed
         if logo_k > 0:
-            sc = 0.86 + 0.14 * out_back((t - 2.7) / 0.45)
+            sc = 0.86 + 0.14 * out_back((t - 3.1) / 0.45)
             pm = self._logo(LOGO)
             p.save()
             p.setOpacity(logo_k)
@@ -659,29 +683,28 @@ class Intro(QWidget):
             p.scale(sc, sc)
             p.drawPixmap(QRectF(-LOGO / 2, -LOGO / 2, LOGO, LOGO), pm, QRectF(pm.rect()))
             p.restore()
-        # scan line sweeps across
-        s = clamp((t - 1.15) / 0.75)
-        if 0 < s < 1:
-            x = cx - ew / 2 - 40 + (ew + 80) * in_out(s)
-            a = math.sin(math.pi * s)
-            g = QLinearGradient(x - 70, 0, x, 0)
-            g.setColorAt(0, T.qc(T.ACCENT, 0))
-            g.setColorAt(1, T.qc(T.ACCENT, int(60 * a)))
-            p.fillRect(QRectF(x - 70, cy - eh / 2 - 30, 70, eh + 60), g)
-            p.setPen(QPen(T.qc(T.ACCENT, int(255 * a)), 3))
-            p.drawLine(QPointF(x, cy - eh / 2 - 30), QPointF(x, cy + eh / 2 + 30))
 
         # status tag under the eye while reading
-        tag_a = clamp((t - 1.0) / 0.3) * (1 - clamp((t - 2.3) / 0.25))
+        tag_a = clamp((t - 1.3) / 0.3) * (1 - clamp((t - 2.75) / 0.25))
         if tag_a > 0:
             f = T.body_font(12, W.Bold)
-            f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2.4)
+            f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2.6)
             p.setFont(f)
-            live = t > 2.05
-            txt = "LIVE  ·  BLINK SEEN" if live else f"READING EYE REGION  {int(100 * clamp((t - 1.15) / 0.75))}%"
+            live = t > 2.45
+            txt = "LIVE  ·  BLINK SEEN" if live else f"READING EYE REGION  {int(100 * clamp((t - 1.45) / 0.8))}%"
             col = T.ACCENT if live else T.MUTED
+            y = cy + EH * base_scale * 1.25 + 74
+            fm = QFontMetrics(f)
+            tw = fm.horizontalAdvance(txt) + 44
+            pill = QRectF(cx - tw / 2, y - 4, tw, 30)
+            p.setPen(QPen(T.qc(col, int(110 * tag_a)), 1))
+            p.setBrush(T.qc("#06070A", int(200 * tag_a)))
+            p.drawRoundedRect(pill, 15, 15)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(T.qc(col, int(255 * tag_a)))
+            p.drawEllipse(QPointF(pill.left() + 16, pill.center().y()), 4, 4)
             p.setPen(T.qc(col, int(255 * tag_a)))
-            p.drawText(QRectF(0, cy + eh / 2 + 70, W_, 24), Qt.AlignmentFlag.AlignCenter, txt)
+            p.drawText(pill.adjusted(26, 0, 0, 0), Qt.AlignmentFlag.AlignCenter, txt)
 
         # wordmark letters rise in one after another
         word = "SENTRA"
@@ -693,13 +716,13 @@ class Intro(QWidget):
         base = H_ * 0.46 + 70
         p.setFont(f)
         for i, ch in enumerate(word):
-            k = clamp((t - 2.55 - i * 0.06) / 0.45)
+            k = clamp((t - 2.95 - i * 0.06) / 0.45)
             adv = fm.horizontalAdvance(ch)
             if k > 0:
                 p.setPen(T.qc(T.TEXT, int(255 * min(1, k * 1.6))))
                 p.drawText(QPointF(x, base + 34 * (1 - out_back(k, 1.4))), ch)
             x += adv
-        sub_k = out_cubic((t - 2.95) / 0.45)
+        sub_k = out_cubic((t - 3.35) / 0.45)
         if sub_k > 0:
             p.setFont(T.body_font(15))
             p.setPen(T.qc(T.MUTED, int(255 * sub_k)))
@@ -707,7 +730,7 @@ class Intro(QWidget):
                        "Your screen. Guarded by your eyes.")
 
         # loading bar, only if the models are still loading after the intro
-        lk = out_cubic((t - 3.3) / 0.4)
+        lk = out_cubic((t - 3.8) / 0.4)
         if lk > 0 or self.error:
             y = base + 84
             if self.error:

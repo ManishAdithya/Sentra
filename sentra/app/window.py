@@ -246,7 +246,7 @@ class MainWindow(QWidget):
         self.stack.setCurrentWidget(page)
         page.on_show()
         if snap is not None:
-            Curtain(self.root, snap, "iris" if old is self.p["splash"] else "fade")
+            Curtain(self.root, snap, "iris" if old is self.p["splash"] else "scan")
             page.play_in()
 
     # ---------------- startup / profiles
