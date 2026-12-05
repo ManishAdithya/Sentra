@@ -25,14 +25,14 @@ from collections import deque
 import cv2
 import numpy as np
 
-from periocular.detect import eye_aspect_ratio, eye_centers, periocular_crop
+from periocular.detect import eye_aspect_ratio, eye_centers, gaze, periocular_crop
 
 from . import camera as camlib
 from . import quality, winapi
 from .monitor import Observation, PresenceMonitor, State
 from .tracking import FaceTracker
 
-TRACE_HEADER = ("time,state,primary,track,score,fresh,onlookers,pitch,yaw,seat_sim,skin,eye_match,eyes_visible,"
+TRACE_HEADER = ("time,state,primary,track,score,fresh,onlookers,pitch,yaw,gaze_x,gaze_y,seat_sim,skin,eye_match,eyes_visible,"
                 "quality,camera,latency_ms,actions")
 WAKE_GAP_S = 20.0          # an iteration gap this long means the PC was asleep
 LOCKED_RETRY_S = 10.0      # after a failed lock, try again this often
@@ -82,6 +82,8 @@ class Engine:
         self.blinks = 0                       # blinks counted since the current challenge began
         self.challenge_need = 0
         self.owner_poses = deque(maxlen=200)  # head poses on confirmed-owner frames
+        self.owner_gazes = deque(maxlen=200)  # where the owner's eyes point on confirmed frames
+        self.gaze = None                      # (horizontal, vertical) gaze of the primary face
         self.seat = None                      # (x0, y0, x1, y1) px: owner's head + shoulders area
         self.seat_ref = None                  # colour histogram of the seat with the owner in it
         self.seat_sim = None                  # similarity of the seat to seat_ref (face lost only)
@@ -327,6 +329,7 @@ class Engine:
         if prim is None:
             self.scorer.reset()
             self.eyes = None
+            self.gaze = None
             self.seat_sim = self._seat_similarity(frame)
             self.seat_recent.append(self.seat_sim)
             occupied = float(np.median(self.seat_recent)) >= self.cfg.seat_similarity
@@ -337,10 +340,12 @@ class Engine:
         self.seat_recent.clear()
         pts = prim.pts
 
-        # Only score frames where the person faces the screen the way the owner normally does.
-        # Head down at a phone gives landmarks but a distorted eye region and low scores that
-        # would look like a stranger; such frames count as "present, not scored".
-        frontal = self._frontal(self.pose)
+        # Only score frames where the person faces the screen the way the owner normally does:
+        # head angle and eye direction both close to the owner's usual. Head down at a phone,
+        # a turned head or a sideways glance gives landmarks but a changed eye region, and the
+        # real owner then scores like a stranger; such frames count as "present, not scored".
+        self.gaze = gaze(pts)
+        frontal = self._frontal(self.pose, self.gaze)
         ear = float(eye_aspect_ratio(pts))
         eyes_open, blink = self._eyes(ear, t, frontal)
         # Something held in front of the eyes (a phone, a hand) still gives landmarks, and its
@@ -399,13 +404,31 @@ class Engine:
         self._log(event="liveness_challenge", required=self.challenge_need)
         self.on_event("challenge", {"blinks": self.challenge_need, "seconds": self.cfg.challenge_s})
 
-    def _frontal(self, pose):
-        """Within max_pitch_dev / max_yaw_dev of the owner's usual head pose (learned from
-        confirmed frames). Before anything is learned every pose is accepted."""
-        if pose is None or len(self.owner_poses) < 10:
-            return True
-        bp, by = np.median(np.array(self.owner_poses), axis=0)
-        return abs(pose[0] - bp) <= self.cfg.max_pitch_dev and abs(pose[1] - by) <= self.cfg.max_yaw_dev
+    # Until the owner's usual pose and gaze are learned (first seconds of guarding), these
+    # absolute limits stand in: wide enough for a webcam above or beside the screen.
+    START_POSE_DEV = 25.0
+    START_GAZE_DEV = 0.2
+
+    def _frontal(self, pose, eyes_dir=None):
+        """Facing the screen the way the owner does: head within max_pitch_dev / max_yaw_dev and
+        eyes within max_gaze_dev of the owner's usual (learned from confirmed frames)."""
+        c = self.cfg
+        if pose is not None:
+            if len(self.owner_poses) >= 10:
+                bp, by = np.median(np.array(self.owner_poses), axis=0)
+                if abs(pose[0] - bp) > c.max_pitch_dev or abs(pose[1] - by) > c.max_yaw_dev:
+                    return False
+            elif abs(pose[1]) > self.START_POSE_DEV:      # pitch depends on camera height
+                return False
+        if eyes_dir is not None:
+            if len(self.owner_gazes) >= 10:
+                gx, gy = np.median(np.array(self.owner_gazes), axis=0)
+                dev = max(abs(eyes_dir[0] - gx), abs(eyes_dir[1] - gy))
+                if dev > c.max_gaze_dev:
+                    return False
+            elif max(abs(eyes_dir[0]), abs(eyes_dir[1])) > self.START_GAZE_DEV:
+                return False
+        return True
 
     @staticmethod
     def _skin_share(crop):
@@ -450,6 +473,8 @@ class Engine:
         odd frame can't move the reference far."""
         if self.pose is not None:
             self.owner_poses.append(self.pose)
+        if self.gaze is not None:
+            self.owner_gazes.append(self.gaze)
         h, w = frame.shape[:2]
         x0, y0 = face.min(0)
         x1, y1 = face.max(0)
@@ -540,11 +565,13 @@ class Engine:
 
     def _trace(self, ob, acts):
         p = self.pose
+        g = self.gaze
         e = self.eyes
         self.trace.write(
             f"{time.strftime('%H:%M:%S')},{self.monitor.state.value},{int(ob.primary)},{self.track_id or ''},"
             f"{'' if ob.score is None else round(ob.score, 4)},{self.scorer.fresh_count(ob.t)},{ob.onlookers},"
             f"{'' if p is None else round(p[0], 1)},{'' if p is None else round(p[1], 1)},"
+            f"{'' if g is None else round(g[0], 3)},{'' if g is None else round(g[1], 3)},"
             f"{'' if self.seat_sim is None else round(self.seat_sim, 3)},"
             f"{'' if e is None else round(e[0], 3)},{'' if e is None or e[1] is None else round(e[1], 3)},"
             f"{'' if e is None else int(e[2])},{ob.quality},{ob.camera},{round(self.latency * 1000)},"

@@ -173,6 +173,10 @@ class PresenceMonitor:
                 self.state = State.CHECKING
             # a new face must show a natural blink reasonably soon, not after a full window
             self.last_live = min(self.last_live, t - c.liveness_window_s + min(30.0, c.liveness_window_s))
+            # and be confirmed soon: frames turned away from the screen are not scored (so the
+            # owner glancing aside never looks like a stranger), which must not let someone who
+            # just sat down keep their head turned for the full unverified_s
+            self.last_owner = min(self.last_owner, t - c.unverified_s + min(c.new_face_verify_s, c.unverified_s))
 
         challenged = self.challenge_until is not None
         if ob.score is not None and ob.score >= c.owner_threshold and not challenged:

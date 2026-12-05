@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from periocular import biohash as bh
 from periocular import securefile
-from periocular.detect import L_EYE, R_EYE
+from periocular.detect import IRIS_CENTERS, L_EYE, R_EYE, gaze
 from periocular.system import TemplateStore
 from sentra import camera as camlib
 from sentra import quality, winapi
@@ -294,8 +294,9 @@ def test_lock_request_dry_run_is_simulated():
 
 
 # =========================================================== tracking
-def face(cx, cy, iod=60.0, ear=0.3):
-    """Synthetic 478-point face: points spread over a face box, eyes placed for a given EAR."""
+def face(cx, cy, iod=60.0, ear=0.3, look=(0.0, 0.0)):
+    """Synthetic 478-point face: points spread over a face box, eyes placed for a given EAR,
+    irises centred in the eyes and shifted by `look` (eye widths) for a sideways glance."""
     pts = np.zeros((478, 2), np.float32)
     g = np.linspace(-1, 1, 22)
     gx, gy = np.meshgrid(g, g)
@@ -310,6 +311,8 @@ def face(cx, cy, iod=60.0, ear=0.3):
         pts[idx[2]] = (ex + w / 6, cy - h / 2)
         pts[idx[4]] = (ex + w / 6, cy + h / 2)
         pts[idx[5]] = (ex - w / 6, cy + h / 2)
+    for i, ex in zip(IRIS_CENTERS, (cx - iod / 2, cx + iod / 2)):
+        pts[i] = (ex + look[0] * 0.3 * iod, cy + look[1] * 0.3 * iod)
     return pts
 
 
@@ -514,12 +517,13 @@ class FakeCam:
 class FakeLM:
     def __init__(self):
         self.faces, self.last_poses = [], []
+        self.pose = (0.0, 0.0)
         self.fail = False
 
     def detect_all(self, frame, ts):
         if self.fail:
             raise RuntimeError("inference failed")
-        self.last_poses = [(0.0, 0.0)] * len(self.faces)
+        self.last_poses = [self.pose] * len(self.faces)
         return list(self.faces)
 
     def close(self):
@@ -752,3 +756,76 @@ def test_enrol_verify_throttle_and_revoke_through_auth(tmp_path):
     assert reopened.verify("ana", "482913", owner)["accepted"]  # profile survives a reload
     assert not reopened.revoke("ana", "482913", stranger)["revoked"]
     assert reopened.revoke("ana", "482913", owner)["revoked"] and not reopened.exists("ana")
+
+
+# =========================================================== looking away is not a stranger
+def test_gaze_reads_iris_position():
+    assert max(abs(v) for v in gaze(face(320, 200, 80))) < 0.01
+    gx, gy = gaze(face(320, 200, 80, look=(0.3, 0.0)))
+    assert abs(gx - 0.3) < 0.02 and abs(gy) < 0.02
+
+
+def _confirm_owner(rig, n=16):
+    for _ in range(n):
+        st = rig.tick([face(320, 200, 80)])
+    assert st == State.OWNER and len(rig.eng.owner_gazes) >= 10 and len(rig.eng.owner_poses) >= 10
+
+
+def test_owner_glancing_aside_is_not_a_stranger(rig):
+    """A sideways glance makes the real owner score like a stranger; it must not lock as one."""
+    _confirm_owner(rig)
+    rig.auth.who = "stranger"                         # what the eye region looks like mid-glance
+    states = [rig.tick([face(320, 200, 80, look=(0.3, 0.0))]) for _ in range(40)]   # 10 s
+    assert State.STRANGER not in states and rig.locked["calls"] == 0
+    rig.auth.who = "owner"                            # looks back at the screen
+    assert [rig.tick([face(320, 200, 80)]) for _ in range(6)][-1] == State.OWNER
+
+
+def test_owner_turning_head_is_not_a_stranger(rig):
+    _confirm_owner(rig)
+    rig.auth.who = "stranger"
+    rig.lm.pose = (0.0, 22.0)                         # head turned to a second monitor
+    states = [rig.tick([face(320, 200, 80)]) for _ in range(40)]
+    assert State.STRANGER not in states and rig.locked["calls"] == 0
+
+
+def test_looking_away_for_long_still_locks_as_unverified(rig):
+    _confirm_owner(rig)
+    rig.auth.who = "stranger"
+    for _ in range(4 * 65):
+        rig.tick([face(320, 200, 80, look=(0.3, 0.0))])
+        if rig.locked["calls"]:
+            break
+    ev = [e for e in rig.auth.store.events if e["event"] == "sentra_lock"]
+    assert ev and ev[0]["reason"] != "stranger"
+
+
+def test_facing_stranger_still_locks_fast(rig):
+    _confirm_owner(rig)
+    rig.auth.who = "stranger"
+    for _ in range(30):
+        rig.tick([face(320, 200, 80)])
+    ev = [e for e in rig.auth.store.events if e["event"] == "sentra_lock"]
+    assert ev and ev[0]["reason"] == "stranger"
+
+
+def test_new_face_turned_away_gets_short_grace(rig):
+    """Someone who sits down and keeps their head turned is never scored, so they must not
+    get the full unverified_s: a new face has new_face_verify_s to be confirmed."""
+    _confirm_owner(rig)
+    for _ in range(6):                                # owner gets up (face gone 1.5 s)
+        rig.tick([])
+    rig.auth.who = "stranger"
+    t0 = rig.clock.t
+    for _ in range(4 * 30):
+        rig.tick([face(320, 200, 80, look=(0.3, 0.0))])
+        if rig.locked["calls"]:
+            break
+    assert rig.locked["calls"] == 1
+    assert rig.clock.t - t0 <= rig.eng.cfg.new_face_verify_s + 1.0
+
+
+def test_new_config_values_are_validated():
+    from sentra.config import Config
+    c = Config(max_gaze_dev=9.0, new_face_verify_s=-1).validate()
+    assert c.max_gaze_dev <= 0.5 and c.new_face_verify_s >= 5.0

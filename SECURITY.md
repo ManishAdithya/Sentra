@@ -185,6 +185,7 @@ Run each with **Test mode on first** (Settings), then for real. Check the Activi
 
 1. **Normal use:** work for 15 min; no lock, no shield, no blink prompt if you blink normally.
 2. **Leave the desk:** locks about 10 s after the chair is empty. Head down at a phone must not lock within `unverified_s`.
+   Looking at another monitor, the keyboard or out of the window (head or eyes) must never lock as "stranger"; only after `unverified_s` of not looking at the screen.
 3. **Stranger sits down:** locks in about 3 s. The stranger never shows as "You".
 4. **Owner and stranger swap quickly:** the stranger never inherits "You". Look for the identity change in the trace (`track` column).
 5. **Owner and stranger both in view, stranger closer for over 1 s:** the scored person switches and the evidence resets.
@@ -207,6 +208,8 @@ Run each with **Test mode on first** (Settings), then for real. Check the Activi
 22. **Upgrade:** an old profile still works after updating, and `templates.json` is no longer readable as plain text.
 
 ## 9. Remaining limitations
+
+- Only frames where the face points at the screen (head angle and iris gaze near the owner's usual) are scored. Someone who keeps their head turned is never scored as a stranger; a newly appeared face therefore has to be confirmed within `new_face_verify_s` (20 s) or the PC locks.
 
 - RGB-only liveness can be beaten by video replay. The blink challenge needs the user to see the prompt, which is a top-most card on the primary monitor.
 - Quality, onlooker and frozen-frame thresholds are conservative defaults and have not yet been measured on real footage.

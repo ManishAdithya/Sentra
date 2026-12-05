@@ -79,4 +79,5 @@ Still open (needs a real Windows PC with a webcam; see the checklist in SECURITY
 - [ ] Calibrate the quality, onlooker and frozen thresholds on real footage
 - [ ] Run the manual checklist, including authorised presentation-attack tests
 - [x] Rebuild the PyInstaller package and run `Sentra.exe --selftest` (2026-12-05: build OK, 554 MB one-folder, self-test "ok")
+- [x] Owner looking away locked as "stranger" (found in the first real-webcam test: a turned head or glance scored 0.58-0.63, even on Relaxed). Fix: only frames facing the screen are scored (head within 14/15 deg and iris gaze within 0.12 eye widths of the owner's usual); a new face must be confirmed within `new_face_verify_s` (20 s). Gaze limits REQUIRE VALIDATION on real footage (gaze_x/gaze_y are now in the trace).
 - [ ] Optional: listen for WM_POWERBROADCAST instead of relying only on the gap-based wake detection

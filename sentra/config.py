@@ -27,8 +27,12 @@ class Config:
     stranger_threshold: float = 0.66  # smoothed score < this -> looks like someone else (tuned on live traces)
     min_iod_px: float = 45.0         # inter-ocular distance needed to score a face (closeness)
     onlooker_min_iod_px: float = 25.0  # smaller faces (far background) are ignored as onlookers
-    max_pitch_dev: float = 20.0      # degrees of nodding away from the owner's usual pose that still get scored
-    max_yaw_dev: float = 25.0        # degrees of turning away that still get scored
+    # Only frames where the person faces the screen the way the owner normally does are scored.
+    # A turned head or a sideways glance lowers the score of the real owner (~0.6) into the
+    # stranger range, so such frames count as "present, not scored" instead.
+    max_pitch_dev: float = 14.0      # degrees of nodding away from the owner's usual pose that still get scored
+    max_yaw_dev: float = 15.0        # degrees of turning away that still get scored
+    max_gaze_dev: float = 0.12       # eye movement (iris shift, in eye widths) from the owner's usual that still gets scored
     seat_similarity: float = 0.6     # face lost but seat still looks like it did with the owner -> occupied
     eyes_visible: float = 0.5        # eye region must look at least this much like the owner's usual one
                                      # (skin + eye shape, relative); less = covered (phone, hand) -> not scored
@@ -38,6 +42,7 @@ class Config:
     away_grace_s: float = 2.0        # face lost for less than this still shows "checking", not "away"
     stranger_s: float = 3.0          # "not the owner" this long -> lock
     unverified_s: float = 60.0       # owner not confirmed this long (face hidden or unclear) -> lock
+    new_face_verify_s: float = 20.0  # a face that appears (or reappears) must be confirmed this fast
     resume_verify_s: float = 20.0    # after the PC wakes from sleep, the owner must be confirmed this fast
     onlooker_s: float = 1.5          # second face paying attention this long -> privacy shield
     onlooker_clear_s: float = 1.0    # second face gone this long -> shield off
@@ -126,9 +131,9 @@ class Config:
 RANGES = {
     "camera": (0, 9), "fps": (1.0, 15.0), "max_faces": (1, 6), "window": (2, 20), "min_window": (2, 20),
     "score_max_age_s": (1.0, 10.0), "owner_threshold": (0.55, 0.95), "stranger_threshold": (0.5, 0.9),
-    "min_iod_px": (20.0, 200.0), "onlooker_min_iod_px": (10.0, 200.0), "max_pitch_dev": (5.0, 45.0),
+    "min_iod_px": (20.0, 200.0), "onlooker_min_iod_px": (10.0, 200.0), "max_pitch_dev": (5.0, 45.0), "max_gaze_dev": (0.03, 0.5),
     "max_yaw_dev": (5.0, 45.0), "seat_similarity": (0.2, 0.98), "eyes_visible": (0.1, 0.9),
-    "away_s": (3.0, 300.0), "away_grace_s": (0.5, 10.0), "stranger_s": (1.0, 30.0), "unverified_s": (10.0, 600.0),
+    "away_s": (3.0, 300.0), "away_grace_s": (0.5, 10.0), "stranger_s": (1.0, 30.0), "unverified_s": (10.0, 600.0), "new_face_verify_s": (5.0, 600.0),
     "resume_verify_s": (5.0, 120.0), "onlooker_s": (0.5, 10.0), "onlooker_clear_s": (0.3, 10.0),
     "shield_snooze_s": (5.0, 600.0), "onlooker_sensitivity": (0, 2), "camera_timeout_s": (1.5, 30.0),
     "camera_fault_lock_s": (5.0, 120.0), "frozen_s": (2.0, 60.0), "watchdog_s": (4.0, 60.0),

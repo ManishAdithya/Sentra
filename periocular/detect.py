@@ -95,6 +95,30 @@ def eye_aspect_ratio(pts):
     return (ear(pts, R_EYE) + ear(pts, L_EYE)) / 2
 
 
+IRIS_CENTERS = (468, 473)                 # present in the 478-point FaceLandmarker output
+EYE_CORNERS = ((33, 133), (362, 263))     # each pair runs left to right in the image
+
+
+def gaze(pts):
+    """Where the eyes point, from the iris centre's place between the eye corners:
+    (horizontal, vertical) in eye widths, (0, 0) = centred. Averaged over both eyes.
+    None when the landmark set has no iris points."""
+    if len(pts) < 478:
+        return None
+    irises = [pts[i] for i in IRIS_CENTERS]
+    out = []
+    for a, b in EYE_CORNERS:
+        p, q = pts[a], pts[b]
+        mid = (p + q) / 2
+        iris = min(irises, key=lambda c: float(np.linalg.norm(c - mid)))   # the iris inside this eye
+        axis = q - p
+        w = float(np.linalg.norm(axis)) + 1e-6
+        u = axis / w
+        d = iris - mid
+        out.append((float(d @ u) / w, float(d[0] * -u[1] + d[1] * u[0]) / w))
+    return tuple(float(v) for v in np.mean(out, axis=0))
+
+
 def apply_synthetic_mask(bgr, pts, color=(235, 225, 210)):
     """Paints a surgical-mask-shaped polygon over the lower face (nose bridge to chin)."""
     out = bgr.copy()
