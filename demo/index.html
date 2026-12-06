@@ -1,0 +1,1208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentra – the demo</title>
+<link rel="icon" href="../docs/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #06070A; --surface: #0F1116; --surface-2: #151820; --surface-3: #1C2029; --border: #232733; --border-2: #2E3442;
+  --text: #F2F4F7; --muted: #8B93A3; --faint: #596070;
+  --accent: #2FF5B9; --accent-2: #19D3F0; --warn: #FFB020; --danger: #FF4D5E; --idle: #6B7280;
+  --sc: var(--accent);
+  --display: "Bricolage Grotesque", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --body: "Manrope", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --ease: cubic-bezier(.2,.8,.2,1);
+  --back: cubic-bezier(.3,1.5,.5,1);
+  --inout: cubic-bezier(.7,0,.3,1);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--body); overflow: hidden; }
+body { background:
+  radial-gradient(1200px 700px at 50% 40%, rgba(47,245,185,.06), transparent 60%),
+  radial-gradient(900px 600px at 85% 90%, rgba(25,211,240,.05), transparent 60%), var(--bg); }
+body.idle { cursor: none; }
+
+/* ---------- stage: everything is laid out at 1600 x 900 and scaled to fit ---------- */
+#stage { position: absolute; left: 50%; top: 50%; width: 1600px; height: 900px; transform-origin: 0 0; overflow: hidden; border-radius: 6px; }
+#fx { position: absolute; inset: 0; width: 1600px; height: 900px; pointer-events: none; }
+.layer { position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity .7s var(--ease), transform .9s var(--ease), filter .7s var(--ease), visibility 0s .7s; transform: scale(1.03); filter: blur(8px); }
+.layer.on { opacity: 1; visibility: visible; transform: none; filter: none; transition: opacity .7s var(--ease), transform .9s var(--ease), filter .7s var(--ease), visibility 0s; }
+.mono { font-family: var(--mono); }
+.vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.55)); }
+.grain { position: absolute; inset: -50%; pointer-events: none; opacity: .05; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>"); animation: grain 1.2s steps(6) infinite; }
+@keyframes grain { 0%{transform:translate(0,0)} 20%{transform:translate(-3%,2%)} 40%{transform:translate(2%,-3%)} 60%{transform:translate(-2%,-1%)} 80%{transform:translate(3%,3%)} 100%{transform:translate(0,0)} }
+
+/* ---------- chapter chips ---------- */
+#chips { position: absolute; top: 34px; left: 90px; right: 90px; display: flex; gap: 8px; z-index: 20; transition: opacity .6s; }
+#chips.hide { opacity: 0; }
+.chip { flex: 1; cursor: pointer; padding-top: 12px; position: relative; }
+.chip .bar { height: 3px; border-radius: 2px; background: rgba(255,255,255,.09); overflow: hidden; }
+.chip .fill { height: 100%; width: 0; background: var(--sc); box-shadow: 0 0 12px var(--sc); transition: background .6s; }
+.chip .lbl { position: absolute; top: -8px; left: 0; font: 600 10px/1 var(--mono); letter-spacing: .14em; color: var(--faint); white-space: nowrap; transition: color .4s; }
+.chip.cur .lbl { color: var(--text); }
+.chip:hover .lbl { color: var(--muted); }
+
+/* ---------- captions ---------- */
+.cap { position: absolute; left: 90px; bottom: 92px; width: 1420px; z-index: 15; pointer-events: none; }
+.cap .k { font: 600 13px/1 var(--mono); letter-spacing: .2em; color: var(--sc); margin-bottom: 16px; transition: color .6s; display: flex; align-items: center; gap: 10px; }
+.cap .k::before { content: ""; width: 26px; height: 2px; background: currentColor; box-shadow: 0 0 10px currentColor; }
+.cap h2 { font: 800 50px/1.02 var(--display); letter-spacing: -.035em; margin: 0 0 16px; }
+.cap p { font: 500 19px/1.5 var(--body); color: var(--muted); margin: 0; max-width: 880px; }
+.cap .w { display: inline-block; opacity: 0; transform: translateY(26px) rotate(3deg); filter: blur(6px); transition: opacity .55s var(--ease), transform .7s var(--back), filter .55s var(--ease); transition-delay: calc(var(--i) * 45ms + 150ms); }
+.cap.on .w { opacity: 1; transform: none; filter: none; }
+.cap .k, .cap p { opacity: 0; transform: translateY(12px); transition: opacity .6s var(--ease) .1s, transform .6s var(--ease) .1s, color .6s; }
+.cap.on .k { opacity: 1; transform: none; }
+.cap.on p { opacity: 1; transform: none; transition-delay: .55s; }
+.cap:not(.on) .w, .cap:not(.on) .k, .cap:not(.on) p { transition-delay: 0s; transition-duration: .3s; transform: translateY(-14px); }
+.cap.wide { width: 900px; }
+.cap.center { left: 0; right: 0; width: auto; text-align: center; }
+.cap.center h2 { font-size: 64px; }
+.cap.center .k { justify-content: center; }
+.cap.center p { margin: 0 auto; }
+
+/* ---------- intro ---------- */
+#intro .title { position: absolute; left: 0; right: 0; top: 392px; text-align: center; }
+.tblock { display: inline-block; text-align: left; }
+em { font-style: normal; }
+/* the website's hero title, as on docs/index.html */
+.sitetitle { font: 800 112px/.9 var(--display); letter-spacing: -0.045em; margin: 0; }
+.sitetitle .ln { display: block; overflow: hidden; padding-bottom: .08em; margin-bottom: -.08em; }
+.sitetitle .ln > span { display: inline-block; transform: translateY(105%) rotate(3deg); transform-origin: 0 100%; transition: transform 1s var(--ease); }
+.sitetitle .ln:nth-child(2) > span { transition-delay: .09s; }
+.sitetitle .ln:nth-child(3) > span { transition-delay: .18s; }
+.t1 .sitetitle .ln > span { transform: none; }
+.sitetitle .hl { padding-right: .06em; font-weight: 800; }
+.sitetitle .brandline { display: inline-flex; align-items: center; gap: .22em; font-size: .52em; letter-spacing: .04em; color: #DDE3EE; padding-bottom: .12em; }
+.sitetitle .brandline .dash { color: var(--accent); font-weight: 700; }
+.hl { color: var(--accent); background: linear-gradient(90deg, var(--accent), #9BFFE3 45%, var(--accent-2) 70%, var(--accent));
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; background-size: 250% 100%; animation: sheen 7s linear infinite; }
+@keyframes sheen { to { background-position: -250% 0; } }
+#intro .tag { margin-top: 26px; font: 500 22px/1.4 var(--body); color: var(--muted); opacity: 0; transform: translateY(14px); transition: all .8s var(--ease); }
+#intro.t2 .tag { opacity: 1; transform: none; }
+#intro .tag b { color: var(--text); font-weight: 700; }
+#logo { position: absolute; left: 0; top: 0; width: 64px; height: 64px; opacity: 0; pointer-events: none; filter: drop-shadow(0 0 30px rgba(47,245,185,.45)); }
+
+/* ---------- the rig: camera view + monitor ---------- */
+#rig .cam { position: absolute; left: 90px; top: 120px; width: 640px; height: 480px; border-radius: 22px; overflow: hidden; background: #07090C; border: 1px solid var(--border); box-shadow: 0 30px 80px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.02); }
+#rig .cam svg { position: absolute; inset: 0; }
+.cam .scan { position: absolute; left: 0; right: 0; height: 120px; top: -120px; background: linear-gradient(180deg, transparent, rgba(47,245,185,.07) 70%, rgba(47,245,185,.35) 99%, transparent); animation: scan 3.2s linear infinite; pointer-events: none; mix-blend-mode: screen; }
+@keyframes scan { to { top: 480px; } }
+.cam .lines { position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(255,255,255,.018) 0 1px, transparent 1px 3px); pointer-events: none; }
+.cam .hud { position: absolute; font: 500 11px/1 var(--mono); letter-spacing: .12em; color: var(--muted); }
+.cam .hud.tl { left: 18px; top: 18px; display: flex; gap: 8px; align-items: center; }
+.cam .hud.tr { right: 18px; top: 18px; }
+.cam .hud.bl { left: 18px; bottom: 16px; right: 18px; display: flex; gap: 22px; }
+.cam .hud.bl span b { color: var(--text); font-weight: 600; margin-left: 6px; }
+.rec { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 10px var(--danger); animation: blink 1.4s infinite; }
+@keyframes blink { 50% { opacity: .2; } }
+.corner { position: absolute; width: 18px; height: 18px; border: 2px solid rgba(255,255,255,.25); }
+.corner.a { left: 10px; top: 10px; border-right: 0; border-bottom: 0; border-radius: 8px 0 0 0; }
+.corner.b { right: 10px; top: 10px; border-left: 0; border-bottom: 0; border-radius: 0 8px 0 0; }
+.corner.c { left: 10px; bottom: 10px; border-right: 0; border-top: 0; border-radius: 0 0 0 8px; }
+.corner.d { right: 10px; bottom: 10px; border-left: 0; border-top: 0; border-radius: 0 0 8px 0; }
+.camlabel { position: absolute; left: 90px; top: 92px; font: 600 11px/1 var(--mono); letter-spacing: .2em; color: var(--faint); }
+.monlabel { position: absolute; left: 800px; top: 92px; font: 600 11px/1 var(--mono); letter-spacing: .2em; color: var(--faint); }
+
+.face { transition: opacity .35s; }
+.face .head { fill: url(#skin); stroke: rgba(255,255,255,.08); stroke-width: 1.5; }
+.face.s2 .head { fill: url(#skin2); }
+.face .hair { fill: #0B0D11; }
+.face .shoulders { fill: url(#shirt); stroke: rgba(255,255,255,.06); }
+.face.s2 .shoulders { fill: url(#shirt2); }
+.face .feat path.lid { fill: #E9EEF2; opacity: .9; }
+.face .feat .iris { fill: #3A4A55; }
+.face.s2 .feat .iris { fill: #4A3A2C; }
+.face .feat .pupil { fill: #05070A; }
+.face .feat .glint { fill: #fff; }
+.face .brow { fill: none; stroke: #0B0D11; stroke-width: 6; stroke-linecap: round; }
+.face .nose, .face .mouth { fill: none; stroke: rgba(0,0,0,.35); stroke-width: 3; stroke-linecap: round; }
+.lm circle { fill: var(--sc); filter: drop-shadow(0 0 3px var(--sc)); transition: fill .5s; }
+.band { fill: color-mix(in srgb, var(--sc) 7%, transparent); stroke: var(--sc); stroke-width: 1.4; stroke-dasharray: 5 5; transition: stroke .5s, opacity .4s; animation: dash 1s linear infinite; }
+@keyframes dash { to { stroke-dashoffset: -10; } }
+.box path { fill: none; stroke-width: 3; stroke-linecap: round; transition: stroke .4s; }
+.box .chipbg { transition: fill .4s; }
+.box text { font: 700 12px var(--mono); letter-spacing: .08em; fill: #05070A; }
+.gazeline { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 3 5; fill: none; transition: opacity .3s; }
+.camtag { position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%) translateY(8px); padding: 9px 14px; border-radius: 999px; background: rgba(255,176,32,.12); border: 1px solid rgba(255,176,32,.45); color: var(--warn); font: 600 12px/1 var(--mono); letter-spacing: .1em; white-space: nowrap; opacity: 0; transition: all .45s var(--back); backdrop-filter: blur(6px); }
+.camtag.on { opacity: 1; transform: translateX(-50%); }
+.camtag.good { background: rgba(47,245,185,.1); border-color: rgba(47,245,185,.4); color: var(--accent); }
+.static { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity .25s; background:
+  repeating-linear-gradient(0deg, rgba(255,255,255,.08) 0 1px, transparent 1px 2px),
+  repeating-linear-gradient(90deg, rgba(255,77,94,.06) 0 2px, transparent 2px 5px); animation: noise .18s steps(3) infinite; }
+@keyframes noise { 0%{transform:translate(0,0)} 33%{transform:translate(-6px,3px)} 66%{transform:translate(5px,-4px)} }
+.nosignal { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; opacity: 0; transition: opacity .3s; }
+.nosignal div { font: 800 44px/1 var(--display); letter-spacing: -.02em; color: var(--danger); text-shadow: 3px 0 rgba(25,211,240,.7), -3px 0 rgba(255,77,94,.7); animation: jit .3s steps(2) infinite; }
+.nosignal small { display: block; margin-top: 12px; font: 600 12px var(--mono); letter-spacing: .2em; color: var(--muted); text-shadow: none; }
+@keyframes jit { 50% { transform: translate(3px,-2px) skewX(-6deg); } }
+.cam .paused { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 8px; background: rgba(5,6,8,.82); backdrop-filter: blur(6px) grayscale(1); opacity: 0; transition: opacity .6s; }
+.cam .paused b { font: 800 30px var(--display); letter-spacing: -.01em; color: var(--muted); }
+.cam .paused span { font: 500 13px var(--body); color: var(--faint); }
+.cam.off .paused { opacity: 1; }
+.cam.glitch .static, .cam.glitch .nosignal { opacity: 1; }
+.cam.glitch svg { animation: glitch .35s steps(2) infinite; filter: saturate(0) brightness(.45); }
+@keyframes glitch { 0% { transform: translate(0); clip-path: inset(0 0 0 0); } 50% { transform: translate(-8px, 4px); clip-path: inset(30% 0 40% 0); } 100% { transform: translate(6px,-3px); clip-path: inset(0 0 60% 0); } }
+
+/* monitor */
+#rig .mon { position: absolute; left: 800px; top: 120px; width: 710px; }
+.bezel { position: relative; height: 446px; border-radius: 20px; padding: 12px; background: linear-gradient(160deg, #1A1E26, #0D0F14); border: 1px solid var(--border-2); box-shadow: 0 40px 90px rgba(0,0,0,.55), 0 0 0 1px rgba(0,0,0,.6); }
+.bezel .webcam { position: absolute; top: 4px; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: #222; box-shadow: 0 0 0 2px #0a0b0e; }
+.bezel .webcam.live { background: var(--accent); box-shadow: 0 0 10px var(--accent), 0 0 0 2px #0a0b0e; }
+.stand { width: 150px; height: 46px; margin: 0 auto; background: linear-gradient(180deg, #14171D, #0C0E12); clip-path: polygon(30% 0, 70% 0, 82% 100%, 18% 100%); }
+.foot { width: 260px; height: 10px; margin: 0 auto; border-radius: 6px; background: #14171D; }
+.screen { position: relative; height: 100%; border-radius: 10px; overflow: hidden; background: #0B0D12; isolation: isolate; }
+.screen::after { content: ""; position: absolute; inset: 0; border-radius: 10px; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--sc) 35%, transparent), inset 0 0 40px color-mix(in srgb, var(--sc) 12%, transparent); transition: box-shadow .6s; pointer-events: none; z-index: 9; }
+.screen.exposed::after { box-shadow: inset 0 0 0 2px rgba(255,77,94,.7), inset 0 0 80px rgba(255,77,94,.25); animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { box-shadow: inset 0 0 0 2px rgba(255,77,94,.3), inset 0 0 40px rgba(255,77,94,.1); } }
+.app { position: absolute; inset: 0; display: grid; grid-template-columns: 150px 1fr; font-size: 12px; }
+.app .side { background: #0F1218; border-right: 1px solid #1B1F28; padding: 16px 12px; }
+.app .side .logo { display: flex; gap: 8px; align-items: center; font-weight: 700; font-size: 13px; margin-bottom: 18px; }
+.app .side .logo i { width: 18px; height: 18px; border-radius: 6px; background: linear-gradient(135deg, #5B8CFF, #8A5BFF); }
+.app .side .it { padding: 8px 10px; border-radius: 8px; color: var(--muted); margin-bottom: 2px; display: flex; justify-content: space-between; }
+.app .side .it.sel { background: #1A1F29; color: var(--text); }
+.app .side .it em { font-style: normal; font-size: 10px; background: #5B8CFF; color: #fff; border-radius: 6px; padding: 1px 6px; }
+.app .main { display: grid; grid-template-columns: 210px 1fr; }
+.app .list { border-right: 1px solid #1B1F28; padding: 10px 0; }
+.app .row { padding: 10px 14px; border-bottom: 1px solid #161A22; }
+.app .row.sel { background: #141924; box-shadow: inset 3px 0 #5B8CFF; }
+.app .row b { display: block; font-size: 12px; margin-bottom: 4px; }
+.app .row span { color: var(--faint); font-size: 11px; }
+.app .read { padding: 20px 22px; }
+.app .read h4 { margin: 0 0 6px; font: 700 17px/1.25 var(--display); letter-spacing: -.01em; }
+.app .read .meta { color: var(--faint); font-size: 11px; margin-bottom: 16px; }
+.app .read .tag { display: inline-block; font: 700 9px var(--mono); letter-spacing: .14em; color: var(--danger); border: 1px solid rgba(255,77,94,.5); border-radius: 4px; padding: 3px 6px; margin-bottom: 12px; }
+.app .read p { color: #AEB5C2; line-height: 1.6; margin: 0 0 10px; }
+.app .tbl { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin-top: 12px; padding: 12px; background: #10141B; border: 1px solid #1B1F28; border-radius: 8px; }
+.app .tbl span:nth-child(even) { font-family: var(--mono); color: var(--text); }
+.taskbar { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; background: rgba(12,14,19,.92); border-top: 1px solid #1B1F28; display: flex; align-items: center; justify-content: center; gap: 10px; z-index: 3; }
+.taskbar i { width: 16px; height: 16px; border-radius: 5px; background: #222733; }
+.taskbar i.a { background: linear-gradient(135deg, #5B8CFF, #8A5BFF); }
+.taskbar .tray { position: absolute; right: 12px; display: flex; gap: 10px; align-items: center; font: 500 10px var(--mono); color: var(--muted); }
+.taskbar .tray .sdot { width: 10px; height: 10px; border-radius: 50%; background: var(--sc); box-shadow: 0 0 8px var(--sc); transition: background .5s, box-shadow .5s; }
+
+/* sentra widget */
+.widget { position: absolute; right: 16px; bottom: 44px; width: 268px; padding: 14px 16px 14px; border-radius: 16px; z-index: 4;
+  background: rgba(16,18,23,.86); border: 1px solid color-mix(in srgb, var(--sc) 40%, var(--border)); backdrop-filter: blur(14px);
+  box-shadow: 0 20px 50px rgba(0,0,0,.5), 0 0 40px color-mix(in srgb, var(--sc) 14%, transparent); transition: border-color .6s, box-shadow .6s, transform .5s var(--back); }
+.widget.bump { animation: bump .5s var(--back); }
+@keyframes bump { 40% { transform: scale(1.04); } }
+.widget .top { display: flex; align-items: center; gap: 14px; }
+.orb { position: relative; width: 46px; height: 46px; flex: none; }
+.orb .core { position: absolute; inset: 9px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff 0, var(--sc) 35%, color-mix(in srgb, var(--sc) 40%, #000) 100%); box-shadow: 0 0 22px var(--sc), 0 0 44px color-mix(in srgb, var(--sc) 50%, transparent); transition: background .6s, box-shadow .6s; animation: breathe 2.6s ease-in-out infinite; }
+.orb .ring { position: absolute; inset: 0; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--sc); border-right-color: color-mix(in srgb, var(--sc) 40%, transparent); animation: spin 1.8s linear infinite; transition: border-color .6s; }
+.orb .ring2 { position: absolute; inset: 4px; border-radius: 50%; border: 1px dashed color-mix(in srgb, var(--sc) 45%, transparent); animation: spin 6s linear infinite reverse; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes breathe { 50% { transform: scale(.88); } }
+.widget[data-s="off"] .orb .ring, .widget[data-s="locked"] .orb .ring { animation-duration: 8s; }
+.widget .nm { font: 600 10px/1 var(--mono); letter-spacing: .2em; color: var(--faint); margin-bottom: 6px; }
+.widget .word { font: 800 21px/1 var(--display); letter-spacing: -.01em; color: var(--sc); transition: color .5s; }
+.widget .line { font-size: 12px; line-height: 1.4; color: var(--muted); margin-top: 10px; min-height: 34px; }
+.meter { position: relative; height: 6px; border-radius: 4px; background: rgba(255,255,255,.07); margin-top: 12px; }
+.meter .val { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--sc); box-shadow: 0 0 10px var(--sc); transition: background .5s, opacity .4s; }
+.meter .th { position: absolute; top: -4px; width: 2px; height: 14px; background: rgba(255,255,255,.35); border-radius: 1px; }
+.meter .th.o { background: var(--accent); }
+.meter .th.s { background: var(--danger); }
+.mrow { display: flex; justify-content: space-between; margin-top: 7px; font: 500 10px var(--mono); color: var(--faint); letter-spacing: .06em; }
+.mrow b { color: var(--text); font-weight: 600; }
+.timer { position: absolute; right: 14px; top: 12px; width: 44px; height: 44px; opacity: 0; transform: scale(.6); transition: all .4s var(--back); }
+.timer.on { opacity: 1; transform: none; }
+.timer circle { fill: none; stroke-width: 3.5; }
+.timer .bg { stroke: rgba(255,255,255,.08); }
+.timer .fg { stroke: var(--sc); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; filter: drop-shadow(0 0 4px var(--sc)); transition: stroke .4s; }
+.timer span { position: absolute; inset: 0; display: grid; place-items: center; font: 700 10px var(--mono); color: var(--text); }
+
+/* overlays on the screen */
+.shield { position: absolute; inset: 0; z-index: 6; display: grid; place-items: center; text-align: center; backdrop-filter: blur(16px) saturate(.6); background: rgba(8,9,12,.55); clip-path: circle(0% at 50% 0%); transition: clip-path .8s var(--inout); }
+.shield.on { clip-path: circle(150% at 50% 0%); }
+.shield svg { width: 74px; height: 74px; margin: 0 auto 14px; display: block; filter: drop-shadow(0 0 18px rgba(255,176,32,.6)); }
+.shield b { display: block; font: 800 26px var(--display); letter-spacing: -.02em; }
+.shield span { display: block; margin-top: 6px; color: var(--muted); font-size: 13px; }
+.lock { position: absolute; inset: 0; z-index: 7; overflow: hidden; text-align: center; color: #fff; transform: translateY(-102%); transition: transform .8s var(--inout); }
+.lock.on { transform: none; transition: none; }
+.lock .wall { position: absolute; inset: -20%; background:
+  radial-gradient(40% 50% at 30% 30%, rgba(47,245,185,.55), transparent 70%),
+  radial-gradient(45% 55% at 75% 65%, rgba(25,211,240,.45), transparent 70%),
+  radial-gradient(60% 60% at 50% 100%, rgba(91,140,255,.35), transparent 70%), #071017; filter: blur(30px); animation: aur 10s ease-in-out infinite alternate; }
+@keyframes aur { to { transform: translate(4%, -3%) rotate(6deg) scale(1.1); } }
+.lock .in { position: relative; padding-top: 74px; }
+.lock .time { font: 700 92px/1 var(--display); letter-spacing: -.04em; text-shadow: 0 6px 30px rgba(0,0,0,.35); }
+.lock .date { margin-top: 10px; font: 500 17px var(--body); opacity: .9; }
+.lock .why { display: inline-flex; gap: 10px; align-items: center; margin-top: 58px; padding: 10px 16px; border-radius: 999px; background: rgba(5,7,10,.45); border: 1px solid rgba(255,255,255,.15); font: 600 12px var(--mono); letter-spacing: .06em; backdrop-filter: blur(8px); }
+.lock .why i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.lids { position: absolute; inset: 0; z-index: 8; pointer-events: none; }
+.lids div { position: absolute; left: -10%; right: -10%; height: 56%; background: #030405; }
+.lids .t { top: 0; border-radius: 0 0 50% 50% / 0 0 100% 100%; transform: translateY(-102%); box-shadow: 0 6px 0 var(--sc); }
+.lids .b { bottom: 0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; transform: translateY(102%); box-shadow: 0 -6px 0 var(--sc); }
+.note { position: absolute; left: 50%; top: 22px; z-index: 10; transform: translate(-50%, -10px); padding: 9px 16px; border-radius: 999px; background: rgba(5,7,10,.75); border: 1px solid var(--border-2); font: 600 13px var(--mono); letter-spacing: .06em; opacity: 0; transition: all .4s var(--back); backdrop-filter: blur(8px); white-space: nowrap; }
+.note.on { opacity: 1; transform: translate(-50%, 0); }
+.note.red { border-color: rgba(255,77,94,.6); color: var(--danger); }
+
+/* ---------- setup ---------- */
+#setup .eye { position: absolute; left: 90px; top: 130px; width: 760px; height: 400px; border-radius: 24px; background: #07090C; border: 1px solid var(--border); overflow: hidden; }
+#setup .eye svg { position: absolute; inset: 0; }
+#setup .eye .scan { position: absolute; top: 0; bottom: 0; width: 140px; left: -140px; background: linear-gradient(90deg, transparent, rgba(47,245,185,.12), rgba(47,245,185,.5) 98%, transparent); animation: hscan 2.4s var(--inout) infinite; mix-blend-mode: screen; }
+@keyframes hscan { to { left: 760px; } }
+.lmk circle { fill: var(--accent); filter: drop-shadow(0 0 4px var(--accent)); }
+.cropf path { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; }
+.cropf text { font: 600 13px var(--mono); fill: var(--accent); letter-spacing: .12em; }
+.film { position: absolute; left: 90px; top: 560px; width: 760px; display: grid; grid-template-columns: repeat(20, 1fr); gap: 6px; }
+.film div { height: 36px; border-radius: 7px; border: 1px solid var(--border); background: #0A0C10; position: relative; overflow: hidden; transition: all .35s var(--back); }
+.film div::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 18% 22% at 30% 52%, #3A4A55 60%, transparent 62%), radial-gradient(ellipse 18% 22% at 70% 52%, #3A4A55 60%, transparent 62%), radial-gradient(ellipse 30% 30% at 30% 52%, #D8DEE4 60%, transparent 62%), radial-gradient(ellipse 30% 30% at 70% 52%, #D8DEE4 60%, transparent 62%), linear-gradient(#C9946F, #B37E5B); opacity: 0; transition: opacity .3s; }
+.film div.got { border-color: rgba(47,245,185,.6); box-shadow: 0 0 14px rgba(47,245,185,.25); transform: translateY(-3px); }
+.film div.got::before { opacity: .9; }
+.filmlbl { position: absolute; left: 90px; top: 622px; font: 600 12px var(--mono); letter-spacing: .14em; color: var(--muted); }
+.filmlbl b { color: var(--accent); }
+#setup .bits { position: absolute; left: 920px; top: 130px; width: 590px; }
+#setup .bits canvas { width: 400px; height: 400px; display: block; border-radius: 14px; background: #07090C; border: 1px solid var(--border); }
+#setup .bits .side { position: absolute; left: 424px; top: 0; width: 170px; }
+.kv { margin-bottom: 22px; opacity: 0; transform: translateX(-14px); transition: all .6s var(--ease); }
+.kv.on { opacity: 1; transform: none; }
+.kv small { display: block; font: 600 10px var(--mono); letter-spacing: .18em; color: var(--faint); margin-bottom: 6px; }
+.kv b { font: 800 30px/1 var(--display); letter-spacing: -.02em; }
+.kv b.g { color: var(--accent); }
+.kv span { display: block; margin-top: 4px; font-size: 13px; color: var(--muted); line-height: 1.4; }
+.arrow { position: absolute; left: 862px; top: 312px; width: 46px; height: 36px; opacity: 0; transition: opacity .4s; }
+.arrow.on { opacity: 1; }
+.arrow path { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 6 7; animation: dash 0.6s linear infinite; }
+
+/* ---------- tech ---------- */
+#tech .rail { position: absolute; left: 140px; right: 140px; top: 300px; height: 2px; background: rgba(255,255,255,.07); }
+#tech .rail .prog { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); box-shadow: 0 0 14px var(--accent); }
+#tech .pkt { position: absolute; top: 294px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: #fff; box-shadow: 0 0 10px #fff, 0 0 30px var(--accent), 0 0 60px var(--accent); }
+.nodes { position: absolute; left: 140px; right: 140px; top: 200px; display: flex; justify-content: space-between; }
+.node { width: 170px; margin-left: -85px; text-align: center; position: relative; }
+.node:first-child { margin-left: -85px; }
+.nodes .node { position: absolute; }
+.node .ic { width: 96px; height: 96px; margin: 52px auto 0; border-radius: 26px; display: grid; place-items: center; background: var(--surface); border: 1px solid var(--border); transition: all .5s var(--back); transform: scale(.85); }
+.node .ic svg { width: 44px; height: 44px; stroke: var(--faint); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: stroke .4s; }
+.node.on .ic { transform: none; border-color: rgba(47,245,185,.6); background: radial-gradient(circle at 50% 30%, rgba(47,245,185,.18), var(--surface) 70%); box-shadow: 0 0 40px rgba(47,245,185,.25); }
+.node.on .ic svg { stroke: var(--accent); }
+.node b { display: block; margin-top: 18px; font: 700 17px var(--display); letter-spacing: -.01em; color: var(--faint); transition: color .4s; }
+.node.on b { color: var(--text); }
+.node span { display: block; margin-top: 6px; font-size: 12.5px; line-height: 1.4; color: var(--faint); opacity: 0; transition: opacity .5s .15s; }
+.node.on span { opacity: 1; color: var(--muted); }
+.cards { position: absolute; left: 140px; right: 140px; top: 470px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.card { padding: 20px 22px; border-radius: 16px; background: var(--surface); border: 1px solid var(--border); opacity: 0; transform: translateY(30px); transition: all .7s var(--back); transition-delay: calc(var(--i) * 110ms); }
+.cards.on .card { opacity: 1; transform: none; }
+.card b { display: block; font: 700 17px var(--display); margin-bottom: 6px; }
+.card b i { font-style: normal; color: var(--accent); margin-right: 8px; }
+.card span { color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+
+/* ---------- outro ---------- */
+#outro .wrap { position: absolute; left: 0; right: 0; top: 330px; text-align: center; }
+#outro .sitetitle { font-size: 84px; }
+.stats { display: flex; justify-content: center; gap: 18px; margin-top: 36px; }
+.stat { width: 230px; padding: 18px 16px; border-radius: 16px; background: rgba(15,17,22,.75); border: 1px solid var(--border); backdrop-filter: blur(8px); opacity: 0; transform: translateY(24px); transition: all .7s var(--back); transition-delay: calc(var(--i) * 100ms); }
+#outro.t2 .stat { opacity: 1; transform: none; }
+.stat b { display: block; font: 800 36px/1 var(--display); letter-spacing: -.03em; color: var(--accent); }
+.stat span { display: block; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.cta { display: flex; gap: 14px; justify-content: center; margin-top: 30px; opacity: 0; transform: translateY(16px); transition: all .7s var(--ease) .3s; }
+#outro.t3 .cta { opacity: 1; transform: none; }
+.btn { display: inline-flex; align-items: center; gap: 10px; padding: 15px 24px; border-radius: 14px; font: 700 16px var(--body); text-decoration: none; cursor: pointer; border: 0; }
+.btn.p { background: var(--accent); color: #03140E; box-shadow: 0 0 0 0 rgba(47,245,185,.6); animation: glow 2.2s infinite; }
+.btn.s { background: rgba(255,255,255,.06); color: var(--text); border: 1px solid var(--border-2); }
+@keyframes glow { 0% { box-shadow: 0 0 0 0 rgba(47,245,185,.55); } 70% { box-shadow: 0 0 0 18px rgba(47,245,185,0); } 100% { box-shadow: 0 0 0 0 rgba(47,245,185,0); } }
+
+/* ---------- controls ---------- */
+#ctl { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(880px, calc(100vw - 32px)); display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-radius: 16px; background: rgba(12,14,19,.8); border: 1px solid var(--border); backdrop-filter: blur(14px); z-index: 50; transition: opacity .5s, transform .5s var(--ease); }
+body.idle #ctl { opacity: 0; transform: translateX(-50%) translateY(12px); }
+#ctl button { width: 36px; height: 36px; flex: none; border-radius: 10px; border: 0; background: rgba(255,255,255,.06); color: var(--text); cursor: pointer; display: grid; place-items: center; }
+#ctl button:hover { background: rgba(255,255,255,.12); }
+#ctl svg { width: 16px; height: 16px; fill: currentColor; }
+#ctl .tc { font: 500 12px var(--mono); color: var(--muted); width: 92px; text-align: center; flex: none; }
+#scrub { position: relative; flex: 1; height: 26px; cursor: pointer; }
+#scrub .tr { position: absolute; left: 0; right: 0; top: 11px; height: 4px; border-radius: 3px; background: rgba(255,255,255,.1); }
+#scrub .pf { position: absolute; left: 0; top: 11px; height: 4px; border-radius: 3px; background: var(--sc); box-shadow: 0 0 10px var(--sc); }
+#scrub .kn { position: absolute; top: 6px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 4px rgba(255,255,255,.12); }
+#scrub .tk { position: absolute; top: 9px; width: 2px; height: 8px; background: rgba(255,255,255,.25); }
+#hint { white-space: nowrap; position: fixed; left: 50%; transform: translateX(-50%); bottom: 76px; font: 500 11px var(--mono); color: var(--faint); letter-spacing: .06em; z-index: 50; transition: opacity .5s; }
+body.idle #hint { opacity: 0; }
+.no-anim, .no-anim * { transition: none !important; }
+@media (max-width: 900px) { #hint { display: none; } }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="fx" width="1600" height="900"></canvas>
+  <img id="logo" src="../docs/logo.svg" alt="Sentra logo">
+
+  <!-- intro -->
+  <section class="layer" id="intro">
+    <div class="title">
+      <div class="tblock"><h1 class="sitetitle"><span class="ln"><span class="brandline">Sentra <span class="dash">–</span></span></span><span class="ln"><span>Your screen’s</span></span><span class="ln"><span><em class="hl">Sentinel.</em></span></span></h1>
+      <div class="tag">It locks your PC the moment <b>it isn’t you</b> at the screen.</div></div>
+    </div>
+  </section>
+
+  <!-- the rig -->
+  <section class="layer" id="rig">
+    <div class="camlabel">WHAT THE WEBCAM SEES</div>
+    <div class="cam" id="cam">
+      <svg viewBox="0 0 640 480">
+        <defs>
+          <radialGradient id="skin" cx="45%" cy="35%" r="70%"><stop offset="0" stop-color="#D7A27C"/><stop offset="1" stop-color="#9C6B4C"/></radialGradient>
+          <radialGradient id="skin2" cx="45%" cy="35%" r="70%"><stop offset="0" stop-color="#C08460"/><stop offset="1" stop-color="#7A4E36"/></radialGradient>
+          <linearGradient id="shirt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22324A"/><stop offset="1" stop-color="#121B29"/></linearGradient>
+          <linearGradient id="shirt2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A2730"/><stop offset="1" stop-color="#26131A"/></linearGradient>
+          <radialGradient id="roomlight" cx="70%" cy="10%" r="90%"><stop offset="0" stop-color="#1A2230"/><stop offset="1" stop-color="#07090C"/></radialGradient>
+        </defs>
+        <rect width="640" height="480" fill="url(#roomlight)"/>
+        <rect x="430" y="40" width="150" height="190" rx="6" fill="#0D1118" stroke="#161C26"/>
+        <rect x="445" y="55" width="120" height="160" rx="3" fill="#101826"/>
+        <path d="M0 400 L640 380 L640 480 L0 480Z" fill="#0A0D12"/>
+        <g id="faces"></g>
+      </svg>
+      <div class="lines"></div>
+      <div class="scan"></div>
+      <div class="static"></div>
+      <div class="nosignal"><div>NO CAMERA<small>NO FRAMES FOR 4 S · RETRYING</small></div></div>
+      <div class="corner a"></div><div class="corner b"></div><div class="corner c"></div><div class="corner d"></div>
+      <div class="hud tl"><i class="rec"></i>CAM 0 · 4 FPS</div>
+      <div class="hud tr" id="hudclock">00:00:00</div>
+      <div class="hud bl"><span>YAW<b id="hyaw">+0°</b></span><span>GAZE<b id="hgaze">0.00</b></span><span>SCORE<b id="hscore">—</b></span><span>FACES<b id="hfaces">0</b></span></div>
+      <div class="camtag" id="camtag"></div>
+      <div class="paused"><b>CAMERA OFF</b><span>While Windows is locked, Sentra doesn't look.</span></div>
+    </div>
+
+    <div class="monlabel">YOUR SCREEN</div>
+    <div class="mon">
+      <div class="bezel"><i class="webcam" id="webcam"></i>
+        <div class="screen" id="screen">
+          <div class="app">
+            <div class="side">
+              <div class="logo"><i></i>Mail</div>
+              <div class="it sel">Inbox <em>12</em></div><div class="it">Starred</div><div class="it">Sent</div><div class="it">Drafts</div><div class="it">Finance</div><div class="it">HR</div>
+            </div>
+            <div class="main">
+              <div class="list">
+                <div class="row sel"><b>Finance team</b><span>Q4 salary review</span></div>
+                <div class="row"><b>Bank</b><span>Your statement is ready</span></div>
+                <div class="row"><b>Legal</b><span>NDA – signed copy</span></div>
+                <div class="row"><b>Priya</b><span>Board deck v7</span></div>
+                <div class="row"><b>IT desk</b><span>Password reset</span></div>
+              </div>
+              <div class="read">
+                <div class="tag">CONFIDENTIAL</div>
+                <h4>Q4 salary review – final numbers</h4>
+                <div class="meta">Finance team · 9:12</div>
+                <p>Hi all, attached are the approved figures for next quarter. Please don't forward.</p>
+                <div class="tbl"><span>Engineering</span><span>+8.5%</span><span>Design</span><span>+6.0%</span><span>Sales bonus pool</span><span>$412,000</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="note" id="note"></div>
+          <div class="widget" id="widget" data-s="off">
+            <div class="top">
+              <div class="orb"><i class="core"></i><i class="ring"></i><i class="ring2"></i></div>
+              <div><div class="nm">SENTRA</div><div class="word" id="wword">OFF</div></div>
+            </div>
+            <svg class="timer" id="timer" viewBox="0 0 44 44"><circle class="bg" cx="22" cy="22" r="18"/><circle class="fg" id="tfg" cx="22" cy="22" r="18" stroke-dasharray="113.1" stroke-dashoffset="0"/></svg>
+            <div class="line" id="wline"></div>
+            <div class="meter"><i class="val" id="mval"></i><i class="th s" style="left:66%"></i><i class="th o" style="left:69%"></i></div>
+            <div class="mrow"><span>MATCH</span><b id="mnum">—</b></div>
+          </div>
+          <div class="taskbar"><i class="a"></i><i></i><i></i><i></i><div class="tray"><span class="sdot"></span><span id="tclock">10:42</span></div></div>
+          <div class="shield" id="shield">
+            <div><svg viewBox="0 0 24 24" fill="none" stroke="#FFB020" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M2 12s3.5-5 10-5 10 5 10 5-3.5 5-10 5-10-5-10-5z" transform="scale(.5) translate(12 12)"/><circle cx="12" cy="12" r="1.6" fill="#FFB020"/></svg>
+            <b>Privacy shield</b><span>Someone behind you is looking at the screen</span></div>
+          </div>
+          <div class="lock" id="lock"><div class="wall"></div>
+            <div class="in"><div class="time">10:42</div><div class="date">Saturday, December 6</div><div class="why"><i></i><span id="why">Locked by Sentra</span></div></div>
+          </div>
+          <div class="lids" id="lids"><div class="t"></div><div class="b"></div></div>
+        </div>
+      </div>
+      <div class="stand"></div><div class="foot"></div>
+    </div>
+  </section>
+
+  <!-- setup -->
+  <section class="layer" id="setup">
+    <div class="eye">
+      <svg viewBox="0 0 760 400" id="eyesvg"></svg>
+      <div class="scan"></div>
+      <div class="corner a"></div><div class="corner b"></div><div class="corner c"></div><div class="corner d"></div>
+    </div>
+    <div class="film" id="film"></div>
+    <div class="filmlbl">CAPTURED VIEWS <b id="fcount">0</b> / 20 · BLINKS SKIPPED AUTOMATICALLY</div>
+    <svg class="arrow" id="arrow" viewBox="0 0 46 36"><path d="M4 18 H40 M30 8 L40 18 L30 28"/></svg>
+    <div class="bits">
+      <canvas id="bitc" width="800" height="800"></canvas>
+      <div class="side">
+        <div class="kv" id="kv1"><small>STORED</small><b class="g">1024 bits</b><span>A scrambled code. Never a photo, never the raw face data.</span></div>
+        <div class="kv" id="kv2"><small>KEYED BY</small><b>Your PIN</b><span>A different PIN gives a totally different code.</span></div>
+        <div class="kv" id="kv3"><small>IF STOLEN</small><b>Revoke it</b><span>Re-enrol and the old code is useless.</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- tech -->
+  <section class="layer" id="tech">
+    <div class="rail"><i class="prog" id="rprog"></i></div>
+    <div class="nodes" id="nodes"></div>
+    <i class="pkt" id="pkt"></i>
+    <div class="cards" id="cards">
+      <div class="card" style="--i:0"><b><i>●</i>Encrypted on disk</b><span>Your profile is sealed with Windows DPAPI and only opens under your Windows account.</span></div>
+      <div class="card" style="--i:1"><b><i>●</i>Offline, on your PC</b><span>No cloud and no account. Frames are analysed in memory and thrown away.</span></div>
+      <div class="card" style="--i:2"><b><i>●</i>Locks it can prove</b><span>After asking Windows to lock, Sentra checks it really did, and retries if not.</span></div>
+    </div>
+  </section>
+
+  <!-- outro -->
+  <section class="layer" id="outro">
+    <div class="wrap">
+      <div class="tblock"><h1 class="sitetitle"><span class="ln"><span class="brandline">Sentra <span class="dash">–</span></span></span><span class="ln"><span>Your screen’s</span></span><span class="ln"><span><em class="hl">Sentinel.</em></span></span></h1></div>
+      <div class="stats">
+        <div class="stat" style="--i:0"><b id="st1">0 s</b><span>to lock when someone else sits down</span></div>
+        <div class="stat" style="--i:1"><b id="st2">0</b><span>photos stored. Just a 1024-bit code</span></div>
+        <div class="stat" style="--i:2"><b id="st3">0%</b><span>error rate, even wearing a mask</span></div>
+        <div class="stat" style="--i:3"><b id="st4">0</b><span>cloud calls. It all runs on your PC</span></div>
+      </div>
+      <div class="cta"><a class="btn p" href="https://github.com/ManishAdithya/Sentra/releases/latest/download/Sentra-Windows-x64.zip">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v12M6 11l6 6 6-6M4 21h16"/></svg>Download for Windows</a>
+        <button class="btn s" id="replay">↺ Watch again</button></div>
+    </div>
+  </section>
+
+  <div id="chips"></div>
+  <div id="caps"></div>
+  <div class="vignette"></div>
+  <div class="grain"></div>
+</div>
+
+<div id="ctl">
+  <button id="pp" title="Play / pause (Space)"><svg viewBox="0 0 24 24" id="ppi"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></button>
+  <button id="prev" title="Previous chapter (←)"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+  <button id="next" title="Next chapter (→)"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+  <div id="scrub"><i class="tr"></i><i class="pf" id="pf"></i><i class="kn" id="kn"></i></div>
+  <div class="tc" id="tc">0:00 / 0:00</div>
+  <button id="fs" title="Full screen (F)"><svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4zM14 4h6v6h-2V6h-4zM4 14h2v4h4v2H4zM18 14h2v6h-6v-2h4z"/></svg></button>
+</div>
+<div id="hint">SPACE play/pause · ← → chapters · F full screen</div>
+
+<script>
+"use strict";
+/* =====================================================================
+   Sentra demo. The whole film is a pure function of time: compute(t)
+   builds a state object from the timeline, render(S) puts it on screen.
+   Scrubbing, chapter jumps and replays are therefore always exact.
+   ===================================================================== */
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, p) => a + (b - a) * p;
+const E = {
+  lin: (p) => p,
+  out: (p) => 1 - Math.pow(1 - p, 3),
+  inout: (p) => (p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2),
+  back: (p) => { const c = 1.6; return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2); },
+};
+const COL = { owner: "#2FF5B9", checking: "#FFB020", away: "#FFB020", stranger: "#FF4D5E", locking: "#FFB020",
+  locked: "#6B7280", off: "#6B7280", camera: "#FF4D5E", intro: "#2FF5B9" };
+const WORD = { owner: "YOU", checking: "CHECKING", away: "AWAY", stranger: "SOMEONE ELSE", locking: "LOCKING",
+  locked: "LOCKED", off: "OFF", camera: "NO CAMERA" };
+const LINE = {
+  owner: "You're at the screen. Sentra is watching your back.",
+  checking: "Someone is at the screen. Confirming it's you.",
+  away: "Nobody at the screen. Locking soon unless you're back.",
+  stranger: "That's not you. Locking now.",
+  locking: "Locking Windows and waiting for it to confirm.",
+  locked: "Windows is locked. Unlock as usual and Sentra resumes.",
+  off: "Guarding is off. Your screen will not lock on its own.",
+  camera: "Sentra can't see through the camera. Locking soon if it doesn't recover.",
+};
+
+/* ---------------- chapters ---------------- */
+const CH = [
+  { t: 0,  id: "SENTRA",       k: "", title: "", sub: "" },
+  { t: 8,  id: "THE PROBLEM",  k: "THE PROBLEM", title: "You step away for a minute.", sub: "Your screen stays open: mail, payroll, the board deck. Anyone who sits down can read it." },
+  { t: 16, id: "SET UP",       k: "SET UP · ONCE", title: "Sentra learns the area around your eyes.", sub: "Twenty quick views of your periocular region (both eyes, lids and brows) become a scrambled, PIN-keyed code. It works even when you wear a mask." },
+  { t: 28, id: "GUARDING",     k: "GUARDING", title: "It quietly knows it's you.", sub: "Four times a second it checks the face at the screen against your code. No buttons, no badge, no phone." },
+  { t: 35, id: "LOOK AWAY",    k: "LOOKING AWAY", title: "Glance away. Still you.", sub: "Turn to another screen or move just your eyes. Only frames facing the screen are scored, so looking away never counts as someone else." },
+  { t: 44, id: "SHOULDERS",    k: "SHOULDER SURFERS", title: "Someone reading over your shoulder?", sub: "A second face that looks at the screen for 1.5 s brings up the privacy shield. People walking past are ignored." },
+  { t: 52, id: "SOMEONE ELSE", k: "SOMEONE ELSE", title: "Not you? Locked in 3 seconds.", sub: "When someone else sits down and the match drops, Sentra locks Windows and checks that the lock really happened." },
+  { t: 61, id: "WALK AWAY",    k: "WALK AWAY", title: "Leave, and it locks behind you.", sub: "No face and an empty chair for 10 seconds: locked. Unlock with your usual Windows PIN or Hello." },
+  { t: 70, id: "FAIL-SAFE",    k: "FAIL-SAFE", title: "No camera? No guessing.", sub: "Unplugged, blocked by another app or frozen on one picture: Sentra can't see, so it locks instead of hoping." },
+  { t: 78, id: "UNDER THE HOOD", k: "UNDER THE HOOD", title: "", sub: "" },
+  { t: 88, id: "GET SENTRA",   k: "", title: "", sub: "" },
+];
+const END = 98;
+const TECH_CAP = { k: "UNDER THE HOOD", title: "Private by design.", sub: "" };
+
+/* ---------------- timeline ---------------- */
+const TL = [];
+const at = (t, fn) => TL.push({ t, fn });
+const tw = (t0, t1, fn, ease = E.inout) => TL.push({ t: t0, t1, fn, ease });
+const face = (name, o) => (S) => Object.assign(S.faces[name], o);
+const twFace = (t0, t1, name, from, to, ease) => tw(t0, t1, (S, p) => {
+  for (const k in to) S.faces[name][k] = lerp(from[k], to[k], p);
+}, ease);
+const ring = (t0, t1, label) => {
+  at(t0, (S) => { S.ring = { on: true, p: 0, label }; });
+  tw(t0, t1, (S, p) => { S.ring.p = p; }, E.lin);
+  at(t1, (S) => { S.ring = { on: false, p: 1, label }; });
+};
+const lockSeq = (t, reason) => {
+  at(t, (S) => { S.state = "locking"; S.ring.on = false; });
+  tw(t, t + .35, (S, p) => { S.lids = p; }, E.inout);
+  at(t + .35, (S) => { S.lock = true; S.state = "locked"; S.why = reason; S.score = null; S.shield = false; });
+  tw(t + .4, t + .85, (S, p) => { S.lids = 1 - p; }, E.inout);
+};
+
+function defaults() {
+  return {
+    layer: "", eyeMix: 0, logoA: 0, eyeScale: .7, eyeY: 205, pAlpha: .55, introT: 0, outroT: 0,
+    state: "off", score: null, ring: { on: false, p: 0, label: "" }, shield: false, lock: false, lids: 0, why: "",
+    faces: {
+      owner: { x: 0, o: 0, turn: 0, gaze: 0, lm: 0 },
+      stranger: { x: 420, o: 0, turn: 0, gaze: 0, lm: 0 },
+      onlooker: { x: 300, o: 0, turn: 0, gaze: 0, lm: 0 },
+    },
+    tag: "", tagGood: false, note: "", noteRed: false, exposed: false, glitch: false, webcam: false,
+    lmP: 0, cropP: 0, frames: 0, bitsP: 0, kv: 0,
+    techP: 0, cards: false, cap: -1, sc: "#2FF5B9",
+    stats: 0,
+  };
+}
+
+// 00 intro
+at(0, (S) => { S.layer = "intro"; S.state = "intro"; S.pAlpha = 1; });
+tw(.2, 3.0, (S, p) => { S.eyeMix = p; }, E.inout);
+tw(2.7, 3.5, (S, p) => { S.logoA = p; }, E.out);
+at(2.9, (S) => { S.introT = 1; });
+at(4.4, (S) => { S.introT = 2; });
+tw(6.9, 8.1, (S, p) => { S.eyeMix = 1 - p; S.logoA = 1 - clamp(p * 3); S.pAlpha = lerp(1, .5, p); }, E.inout);
+at(7.4, (S) => { S.introT = 0; });
+
+// 01 problem
+at(7.9, (S) => { S.layer = "rig"; S.state = "off"; Object.assign(S.faces.owner, { x: 0, o: 1, lm: 0 }); });
+at(8.2, (S) => { S.cap = 1; });
+twFace(9.8, 10.8, "owner", { x: 0, o: 1 }, { x: -440, o: 0 }, E.inout);
+at(10.9, (S) => { S.note = "Away for 1 min"; });
+tw(11.0, 12.5, (S, p) => { S.note = `Away for ${1 + Math.round(p * 6)} min`; }, E.lin);
+twFace(12.7, 13.6, "stranger", { x: 440, o: 0 }, { x: 0, o: 1 }, E.out);
+at(13.7, (S) => { S.exposed = true; S.note = "Screen still open"; S.noteRed = true; });
+at(15.6, (S) => { S.layer = "setup"; S.exposed = false; S.note = ""; S.noteRed = false; S.state = "owner";
+  Object.assign(S.faces.stranger, { x: 440, o: 0 }); Object.assign(S.faces.owner, { x: -440, o: 0 }); });
+
+// 02 setup
+at(16.0, (S) => { S.cap = 2; });
+tw(16.4, 18.2, (S, p) => { S.lmP = p; }, E.lin);
+tw(18.0, 19.0, (S, p) => { S.cropP = p; }, E.inout);
+tw(19.0, 22.6, (S, p) => { S.frames = Math.round(p * 20); }, E.lin);
+at(22.4, (S) => { S.arrow = true; });
+tw(22.6, 25.6, (S, p) => { S.bitsP = p; }, E.lin);
+at(24.2, (S) => { S.kv = 1; }); at(25.0, (S) => { S.kv = 2; }); at(25.8, (S) => { S.kv = 3; });
+
+// 03 guarding
+at(27.8, (S) => { S.layer = "rig"; S.state = "checking"; S.webcam = true; S.arrow = false; });
+at(28.0, (S) => { S.cap = 3; });
+twFace(28.1, 29.0, "owner", { x: -440, o: 0 }, { x: 0, o: 1 }, E.out);
+tw(29.0, 29.9, (S, p) => { S.faces.owner.lm = p; }, E.out);
+tw(29.3, 31.2, (S, p) => { S.score = lerp(.52, .86, p); }, E.out);
+at(30.5, (S) => { S.state = "owner"; S.bump = 30.5; });
+at(31.4, (S) => { S.tag = "MATCH 0.86 · THAT'S YOU"; S.tagGood = true; });
+at(33.6, (S) => { S.tag = ""; });
+tw(31.2, 35.5, (S, p) => { S.score = .86 + Math.sin(p * 9) * .012; }, E.lin);
+
+// 04 look away
+at(35.0, (S) => { S.cap = 4; });
+tw(35.6, 36.4, (S, p) => { S.faces.owner.turn = p * .9; S.faces.owner.gaze = p * .7; }, E.inout);
+at(36.4, (S) => { S.score = null; S.tag = "HEAD TURNED · NOT SCORED"; S.tagGood = false; });
+at(38.2, (S) => { S.state = "checking"; });
+tw(39.6, 40.4, (S, p) => { S.faces.owner.turn = (1 - p) * .9; S.faces.owner.gaze = (1 - p) * .7; }, E.inout);
+at(40.4, (S) => { S.tag = ""; });
+tw(40.6, 41.4, (S, p) => { S.score = lerp(.7, .85, p); }, E.out);
+at(40.9, (S) => { S.state = "owner"; S.bump = 40.9; });
+tw(41.8, 42.2, (S, p) => { S.faces.owner.gaze = -p * .9; }, E.inout);
+at(42.2, (S) => { S.score = null; S.tag = "EYES AWAY · NOT SCORED"; });
+tw(43.3, 43.7, (S, p) => { S.faces.owner.gaze = -(1 - p) * .9; }, E.inout);
+at(43.7, (S) => { S.tag = ""; S.score = .85; });
+
+// 05 onlooker
+at(44.0, (S) => { S.cap = 5; S.score = .85; });
+twFace(44.5, 45.4, "onlooker", { x: 330, o: 0 }, { x: 175, o: 1 }, E.out);
+at(45.4, (S) => { S.tag = "SECOND FACE · LOOKING AT SCREEN"; S.tagGood = false; });
+ring(45.4, 46.8, "1.5s");
+at(46.8, (S) => { S.shield = true; });
+twFace(49.4, 50.3, "onlooker", { x: 175, o: 1 }, { x: 340, o: 0 }, E.inout);
+at(50.3, (S) => { S.tag = ""; });
+at(50.6, (S) => { S.shield = false; });
+
+// 06 stranger
+at(52.0, (S) => { S.cap = 6; });
+twFace(52.3, 53.1, "owner", { x: 0, o: 1 }, { x: -440, o: 0 }, E.inout);
+at(52.9, (S) => { S.state = "checking"; S.score = null; });
+twFace(53.3, 54.2, "stranger", { x: 440, o: 0 }, { x: 0, o: 1 }, E.out);
+tw(54.1, 54.8, (S, p) => { S.faces.stranger.lm = p; }, E.out);
+tw(54.4, 55.4, (S, p) => { S.score = lerp(.62, .47, p); }, E.out);
+at(54.8, (S) => { S.state = "stranger"; S.bump = 54.8; S.tag = "MATCH 0.47 · NOT THE OWNER"; S.tagGood = false; });
+ring(54.8, 57.2, "3s");
+lockSeq(57.2, "Locked by Sentra · someone else at the screen");
+at(57.6, (S) => { S.tag = ""; });
+twFace(58.8, 59.6, "stranger", { x: 0, o: 1 }, { x: 440, o: 0 }, E.inout);
+
+// 07 walk away
+at(61.0, (S) => { S.cap = 7; S.faces.stranger.lm = 0; });
+at(61.3, (S) => { S.lock = false; S.state = "checking"; });
+twFace(61.1, 61.9, "owner", { x: -440, o: 0 }, { x: 0, o: 1 }, E.out);
+tw(62.0, 62.6, (S, p) => { S.score = lerp(.6, .86, p); }, E.out);
+at(62.4, (S) => { S.state = "owner"; S.bump = 62.4; });
+twFace(63.6, 64.4, "owner", { x: 0, o: 1 }, { x: 440, o: 0 }, E.inout);
+at(64.3, (S) => { S.state = "away"; S.score = null; S.tag = "NO FACE · CHAIR EMPTY"; S.tagGood = false; });
+ring(64.4, 67.6, "10s");
+lockSeq(67.6, "Locked by Sentra · nobody at the screen");
+at(68.0, (S) => { S.tag = ""; });
+
+// 08 fail-safe
+at(70.0, (S) => { S.cap = 8; });
+at(70.3, (S) => { S.lock = false; S.state = "checking"; });
+twFace(70.1, 70.9, "owner", { x: -440, o: 0 }, { x: 0, o: 1 }, E.out);
+tw(70.9, 71.4, (S, p) => { S.score = lerp(.6, .85, p); }, E.out);
+at(71.3, (S) => { S.state = "owner"; });
+at(72.4, (S) => { S.glitch = true; S.state = "camera"; S.score = null; S.bump = 72.4; });
+ring(72.6, 75.8, "20s");
+lockSeq(75.8, "Locked by Sentra · camera stopped working");
+at(76.3, (S) => { S.glitch = false; S.webcam = false; });
+
+// 09 tech
+at(77.9, (S) => { S.layer = "tech"; S.cap = 9; S.state = "owner"; S.lock = false; });
+tw(78.5, 85.2, (S, p) => { S.techP = p; }, E.lin);
+at(85.3, (S) => { S.cards = true; });
+
+// 10 outro
+at(87.9, (S) => { S.layer = "outro"; S.cap = -1; S.state = "intro"; S.eyeScale = .5; S.eyeY = 170; S.pAlpha = 1; });
+tw(88.0, 90.0, (S, p) => { S.eyeMix = p; }, E.inout);
+tw(89.6, 90.4, (S, p) => { S.logoA = p; }, E.out);
+at(89.4, (S) => { S.outroT = 1; });
+at(90.4, (S) => { S.outroT = 2; });
+tw(90.6, 92.6, (S, p) => { S.stats = p; }, E.out);
+at(92.2, (S) => { S.outroT = 3; });
+
+TL.sort((a, b) => a.t - b.t);
+
+function compute(t) {
+  const S = defaults();
+  for (const it of TL) {
+    if (it.t > t) break;
+    if (it.t1 === undefined) it.fn(S);
+    else it.fn(S, it.ease(clamp((t - it.t) / (it.t1 - it.t))));
+  }
+  S.chapter = CH.reduce((c, ch, i) => (t >= ch.t ? i : c), 0);
+  S.sc = COL[S.state] || COL.owner;
+  return S;
+}
+
+/* ---------------- build DOM bits ---------------- */
+// chips
+const chips = $("chips");
+CH.forEach((c, i) => {
+  const d = document.createElement("div");
+  d.className = "chip";
+  d.innerHTML = `<span class="lbl">${String(i).padStart(2, "0")} ${c.id}</span><div class="bar"><div class="fill"></div></div>`;
+  d.onclick = () => seek(c.t + .01);
+  chips.appendChild(d);
+});
+// captions (all pre-rendered; the current one gets .on)
+const caps = $("caps");
+const capEls = CH.map((c, i) => {
+  const src = i === 9 ? TECH_CAP : c;
+  const d = document.createElement("div");
+  d.className = "cap" + (i === 9 ? " center" : "");
+  if (i === 9) d.style.bottom = "auto", d.style.top = "100px";
+  const words = src.title.split(" ").map((w, j) => `<span class="w" style="--i:${j}">${w}</span>`).join(" ");
+  d.innerHTML = src.title ? `<div class="k">${src.k}</div><h2>${words}</h2>${src.sub ? `<p>${src.sub}</p>` : ""}` : "";
+  caps.appendChild(d);
+  return d;
+});
+// film strip
+const film = $("film");
+for (let i = 0; i < 20; i++) film.appendChild(document.createElement("div"));
+// tech nodes
+const NODES = [
+  ["Webcam frame", "4 frames a second, never saved", '<rect x="3" y="6" width="18" height="12" rx="3"/><circle cx="12" cy="12" r="3"/>'],
+  ["478 landmarks", "MediaPipe finds the face, head angle and irises", '<circle cx="6" cy="8" r="1.5"/><circle cx="12" cy="5" r="1.5"/><circle cx="18" cy="8" r="1.5"/><circle cx="8" cy="15" r="1.5"/><circle cx="16" cy="15" r="1.5"/><circle cx="12" cy="19" r="1.5"/><path d="M6 8l6-3 6 3M8 15l4 4 4-4"/>'],
+  ["Periocular crop", "Both eyes, lids and brows, aligned and checked for light and blur", '<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3h4M3 3v4M21 3h-4M21 3v4M3 21h4M3 21v-4M21 21h-4M21 21v-4"/>'],
+  ["Embedding", "DINOv2 + texture features, on your CPU", '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9zM9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/>'],
+  ["BioHash", "Scrambled with your PIN into 1024 bits", '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/><circle cx="12" cy="15" r="1.4"/>'],
+  ["Decision", "You, someone else, or nobody", '<path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>'],
+];
+const nodesEl = $("nodes");
+NODES.forEach((n, i) => {
+  const d = document.createElement("div");
+  d.className = "node";
+  d.style.left = (i / (NODES.length - 1)) * 100 + "%";
+  d.innerHTML = `<div class="ic"><svg viewBox="0 0 24 24">${n[2]}</svg></div><b>${n[0]}</b><span>${n[1]}</span>`;
+  nodesEl.appendChild(d);
+});
+
+/* ---------------- faces (camera view) ---------------- */
+const NS = "http://www.w3.org/2000/svg";
+function svg(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function eyeLandmarks(cx, cy, w, h) {
+  const pts = [];
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    pts.push([cx + Math.cos(a) * w, cy + Math.sin(a) * h * (Math.sin(a) < 0 ? 1.1 : .8)]);
+  }
+  return pts;
+}
+function makeFace(name, kind) {
+  const g = svg("g", { class: "face" + (kind === 2 ? " s2" : "") }, $("faces"));
+  const body = svg("g", {}, g);
+  svg("path", { class: "shoulders", d: "M-200 260 Q-185 150 -70 128 L70 128 Q185 150 200 260 Z" }, body);
+  svg("rect", { x: -26, y: 70, width: 52, height: 70, rx: 14, fill: kind === 2 ? "#7A4E36" : "#9C6B4C" }, body);
+  const headG = svg("g", {}, body);
+  const rx = kind === 2 ? 98 : 90, ry = kind === 2 ? 112 : 118;
+  svg("ellipse", { class: "head", cx: 0, cy: -22, rx, ry }, headG);
+  svg("path", { class: "hair", d: kind === 2
+    ? "M-100 -50 Q-104 -150 0 -146 Q104 -150 100 -50 Q84 -104 0 -110 Q-84 -104 -100 -50Z"
+    : "M-92 -40 Q-96 -160 6 -150 Q100 -150 92 -48 Q70 -118 -10 -112 Q-60 -110 -92 -40Z" }, headG);
+  const feat = svg("g", {}, headG);
+  const ex = kind === 2 ? 42 : 36, ey = -26;
+  const eyes = [];
+  for (const s of [-1, 1]) {
+    const eg = svg("g", { transform: `translate(${s * ex} ${ey})` }, feat);
+    svg("path", { class: "lid", d: "M-25 0 Q0 -18 25 0 Q0 15 -25 0Z" }, eg);
+    const clip = svg("clipPath", { id: `${name}c${s}` }, eg);
+    svg("path", { d: "M-25 0 Q0 -18 25 0 Q0 15 -25 0Z" }, clip);
+    const ig = svg("g", { "clip-path": `url(#${name}c${s})` }, eg);
+    const iris = svg("circle", { class: "iris", cx: 0, cy: -1, r: 8.5 }, ig);
+    const pupil = svg("circle", { class: "pupil", cx: 0, cy: 0, r: 3.6 }, ig);
+    const glint = svg("circle", { class: "glint", cx: 2.5, cy: -2.5, r: 1.4 }, ig);
+    svg("path", { class: "brow", d: kind === 2 ? `M-24 -20 Q0 ${-30} 24 -22` : "M-22 -22 Q0 -30 22 -20",
+      transform: s === 1 ? "scale(-1 1)" : "" }, eg);
+    eyes.push({ iris, pupil, glint });
+  }
+  if (kind === 2) svg("path", { d: "M-84 10 Q-80 92 0 98 Q80 92 84 10 Q60 70 0 74 Q-60 70 -84 10Z", fill: "#1A1210", opacity: .85 }, feat);
+  svg("path", { class: "nose", d: "M2 -12 Q8 18 -4 24" }, feat);
+  svg("path", { class: "mouth", d: kind === 2 ? "M-22 52 Q0 50 22 52" : "M-20 50 Q0 60 20 50" }, feat);
+  // landmarks + eye band + tracking box
+  const lm = svg("g", { class: "lm" }, feat);
+  const lmDots = [];
+  for (const s of [-1, 1]) {
+    for (const [x, y] of eyeLandmarks(s * ex, ey, 22, 10)) lmDots.push(svg("circle", { cx: x, cy: y, r: 1.8 }, lm));
+    for (let i = 0; i < 5; i++) lmDots.push(svg("circle", { cx: s * ex + (i - 2) * 10, cy: ey - 24 + Math.abs(i - 2) * 2, r: 1.6 }, lm));
+  }
+  for (const [x, y] of [[0, -10], [4, 4], [0, 20], [-16, 50], [0, 54], [16, 50], [-60, 40], [60, 40], [-48, 80], [48, 80], [0, 92]])
+    lmDots.push(svg("circle", { cx: x, cy: y, r: 1.6 }, lm));
+  const band = svg("rect", { class: "band", x: -ex - 40, y: ey - 34, width: ex * 2 + 80, height: 54, rx: 10 }, feat);
+  const box = svg("g", { class: "box" }, g);
+  const B = { x0: -122, y0: -156, x1: 122, y1: 112, c: 22 };
+  const corner = (x, y, dx, dy) => `M${x} ${y + dy * B.c} V${y} H${x + dx * B.c}`;
+  const boxPath = svg("path", { d: [corner(B.x0, B.y0, 1, 1), corner(B.x1, B.y0, -1, 1), corner(B.x0, B.y1, 1, -1), corner(B.x1, B.y1, -1, -1)].join(" ") }, box);
+  const chipBg = svg("rect", { class: "chipbg", x: B.x0, y: B.y0 - 32, height: 24, rx: 6, width: 120 }, box);
+  const chipTx = svg("text", { x: B.x0 + 10, y: B.y0 - 15 }, box);
+  const gazeLine = svg("path", { class: "gazeline", d: "" }, feat);
+  return { g, body, headG, feat, eyes, lm, lmDots, band, box, boxPath, chipBg, chipTx, ex, ey, gazeLine };
+}
+const FACES = { onlooker: makeFace("onlooker", 2), owner: makeFace("owner", 1), stranger: makeFace("stranger", 2) };
+// the onlooker stands further back: smaller and softer
+FACES.onlooker.g.style.filter = "blur(.6px) brightness(.8)";
+
+function renderFace(name, f, S, t) {
+  const F = FACES[name];
+  const back = name === "onlooker";
+  const sc = back ? .52 : 1;
+  const baseY = back ? 150 : 262;
+  const bob = Math.sin(t * 1.3 + (back ? 2 : 0)) * 2.2;
+  F.g.setAttribute("transform", `translate(${320 + f.x} ${baseY + bob}) scale(${sc})`);
+  F.g.style.opacity = f.o;
+  const turn = f.turn;
+  F.headG.setAttribute("transform", `translate(${turn * 10} 0)`);
+  F.feat.setAttribute("transform", `translate(${turn * 34} ${Math.abs(turn) * 4}) scale(${1 - Math.abs(turn) * .16} 1)`);
+  const gx = f.gaze * 8 + turn * 3;
+  // natural blink every ~4 s
+  const bl = ((t + (name === "stranger" ? 1.7 : 0)) % 4.2) < .12 ? .15 : 1;
+  F.eyes.forEach((e) => {
+    e.iris.setAttribute("cx", gx); e.pupil.setAttribute("cx", gx); e.glint.setAttribute("cx", gx + 2.5);
+    e.iris.parentNode.parentNode.setAttribute("transform", e.iris.parentNode.parentNode.getAttribute("transform").replace(/ scale\([^)]*\)/, "") + ` scale(1 ${bl})`);
+  });
+  F.lm.style.opacity = f.lm;
+  F.lmDots.forEach((d, i) => { d.style.opacity = clamp(f.lm * 1.6 - (i / F.lmDots.length) * .6); });
+  const scored = !back && f.o > .5 && S.score !== null && f.lm > .3;
+  F.band.style.opacity = back ? 0 : f.lm * (scored || (S.state !== "checking" && S.state !== "away") ? 1 : .35);
+  // gaze line when looking away
+  const away = Math.abs(f.gaze) > .3 || Math.abs(turn) > .3;
+  F.gazeLine.style.opacity = !back && away && f.lm > .5 ? 1 : 0;
+  const dir = Math.sign(gx || 1);
+  F.gazeLine.setAttribute("d", `M${dir * (F.ex + 14)} ${F.ey} q${dir * 40} -6 ${dir * 120} -14`);
+  // box + label
+  let col = "#2FF5B9", label = "";
+  if (back) { col = "#FFB020"; label = "LOOKING AT SCREEN"; }
+  else if (name === "owner") {
+    if (S.state === "owner") label = `YOU · ${S.score !== null ? S.score.toFixed(2) : "—"}`;
+    else { col = "#FFB020"; label = S.score === null ? "NOT SCORED" : "CHECKING"; }
+    if (S.state === "off") { col = "#6B7280"; label = "NOT GUARDED"; }
+  } else {
+    if (S.state === "off") { col = "#6B7280"; label = "NOT GUARDED"; }
+    else if (S.state === "stranger" || S.state === "locking" || S.state === "locked") { col = "#FF4D5E"; label = S.score !== null ? `SOMEONE ELSE · ${S.score.toFixed(2)}` : "SOMEONE ELSE"; }
+    else { col = "#FFB020"; label = "CHECKING"; }
+  }
+  const showBox = f.o > .6 && (back ? S.tag !== "" || S.shield : f.lm > .2 || S.state === "off");
+  F.box.style.opacity = showBox ? 1 : 0;
+  F.boxPath.style.stroke = col;
+  F.chipBg.style.fill = col;
+  if (F.chipTx.textContent !== label) {
+    F.chipTx.textContent = label;
+    F.chipBg.setAttribute("width", label.length * 8.1 + 20);
+  }
+  F.box.setAttribute("transform", `translate(${turn * 14} 0)`);
+}
+
+/* ---------------- setup: big eye + bit grid ---------------- */
+const eyeSvg = $("eyesvg");
+(function buildEye() {
+  const g = svg("g", { transform: "translate(380 214)" }, eyeSvg);
+  const skin = svg("radialGradient", { id: "bigskin", cx: "50%", cy: "45%", r: "75%" }, eyeSvg);
+  svg("stop", { offset: 0, "stop-color": "#CB9068" }, skin); svg("stop", { offset: 1, "stop-color": "#6A432E" }, skin);
+  svg("rect", { x: -380, y: -214, width: 760, height: 400, fill: "url(#bigskin)" }, g);
+  const irisG = svg("radialGradient", { id: "bigiris" }, eyeSvg);
+  svg("stop", { offset: 0, "stop-color": "#2A3C46" }, irisG); svg("stop", { offset: .7, "stop-color": "#4E6A78" }, irisG); svg("stop", { offset: 1, "stop-color": "#1A242A" }, irisG);
+  // bridge of the nose and the shading under the brows
+  svg("path", { d: "M-34 -40 Q0 -60 34 -40 L26 186 L-26 186Z", fill: "rgba(255,220,190,.10)" }, g);
+  svg("path", { d: "M-40 -10 Q-30 120 -44 186 M40 -10 Q30 120 44 186", fill: "none", stroke: "rgba(60,30,20,.35)", "stroke-width": 10, "stroke-linecap": "round" }, g);
+  const lmk = svg("g", { class: "lmk", id: "biglm" }, g);
+  const W = 118, UP = 62, LO = 48, IR = 34;          // half width, lid heights, iris radius
+  const upper = (x) => -UP * (1 - Math.pow(x / W, 2));
+  const lower = (x) => LO * (1 - Math.pow(x / W, 2));
+  for (const side of [-1, 1]) {
+    const cx = side * 185, cy = 0;
+    const e = svg("g", { transform: `translate(${cx} ${cy})` }, g);
+    const almond = `M${-W} 0 Q0 ${-UP * 2} ${W} 0 Q0 ${LO * 2} ${-W} 0Z`;
+    svg("path", { d: `M${-W - 18} ${-6} Q0 ${-UP * 2 - 26} ${W + 18} ${-6}`, fill: "none", stroke: "rgba(60,30,20,.45)", "stroke-width": 12 }, e);  // lid crease
+    svg("path", { d: almond, fill: "#EEF1F4" }, e);
+    const cp = svg("clipPath", { id: "bigclip" + side }, e);
+    svg("path", { d: almond }, cp);
+    const ig = svg("g", { "clip-path": `url(#bigclip${side})` }, e);
+    svg("circle", { cx: side * -6, cy: -4, r: IR, fill: "url(#bigiris)" }, ig);
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      svg("line", { x1: side * -6 + Math.cos(a) * 14, y1: -4 + Math.sin(a) * 14, x2: side * -6 + Math.cos(a) * 32, y2: -4 + Math.sin(a) * 32, stroke: "rgba(150,200,220,.25)", "stroke-width": 1.2 }, ig);
+    }
+    svg("circle", { cx: side * -6, cy: -4, r: 13, fill: "#030405" }, ig);
+    svg("circle", { cx: side * -6 + 9, cy: -14, r: 4.5, fill: "#fff", opacity: .9 }, ig);
+    svg("path", { d: `M${-W} 0 Q0 ${-UP * 2} ${W} 0`, fill: "none", stroke: "#1A1210", "stroke-width": 5 }, e);
+    for (let i = 0; i < 16; i++) {                                  // lashes
+      const x = -W + 14 + i * ((2 * W - 28) / 15), y = upper(x);
+      svg("line", { x1: x, y1: y, x2: x + side * (x / W) * 6, y2: y - 12, stroke: "#1A1210", "stroke-width": 2.4, "stroke-linecap": "round" }, e);
+    }
+    // eyebrow: thick near the nose, tapering outwards
+    const b0 = side * 30, b1 = side * 160;
+    svg("path", { d: `M${b0} -112 Q${side * 95} -150 ${b1} -118 Q${side * 95} -134 ${b0} -96Z`, fill: "#1A1210" }, g);
+    // landmarks: lids, iris ring, brow
+    for (let i = 0; i <= 12; i++) { const x = -W + i * (2 * W / 12); svg("circle", { cx: cx + x, cy: upper(x), r: 3.6 }, lmk); }
+    for (let i = 1; i < 12; i++) { const x = -W + i * (2 * W / 12); svg("circle", { cx: cx + x, cy: lower(x), r: 3.6 }, lmk); }
+    for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; svg("circle", { cx: cx + side * -6 + Math.cos(a) * IR, cy: -4 + Math.sin(a) * IR, r: 3 }, lmk); }
+    for (let i = 0; i < 6; i++) { const u = i / 5; const x = lerp(b0, b1, u); svg("circle", { cx: x, cy: -108 - Math.sin(u * Math.PI) * 26, r: 3.6 }, lmk); }
+  }
+  for (let i = 0; i < 4; i++) svg("circle", { cx: 0, cy: -30 + i * 40, r: 3.4 }, lmk);   // nose bridge
+  const crop = svg("g", { class: "cropf", id: "crop" }, g);
+  svg("path", { id: "croppath", d: "" }, crop);
+  svg("text", { id: "croptx", x: 0, y: 0 }, crop).textContent = "PERIOCULAR CROP · BOTH EYES + BROWS · 192 × 80";
+})();
+const bigLm = [...$("biglm").children];
+function cropRect(p) {
+  const a = { x0: -372, y0: -206, x1: 372, y1: 178 }, b = { x0: -340, y0: -170, x1: 340, y1: 92 };
+  const r = { x0: lerp(a.x0, b.x0, p), y0: lerp(a.y0, b.y0, p), x1: lerp(a.x1, b.x1, p), y1: lerp(a.y1, b.y1, p) };
+  const c = 34, k = (x, y, dx, dy) => `M${x} ${y + dy * c} V${y} H${x + dx * c}`;
+  return { d: [k(r.x0, r.y0, 1, 1), k(r.x1, r.y0, -1, 1), k(r.x0, r.y1, 1, -1), k(r.x1, r.y1, -1, -1)].join(" "), r };
+}
+const bitc = $("bitc"), bctx = bitc.getContext("2d");
+const BITS = (() => { let s = 1234567; const out = []; for (let i = 0; i < 1024; i++) { s = (s * 1103515245 + 12345) & 0x7fffffff; out.push((s >> 16) & 1); } return out; })();
+let lastBits = -1;
+function drawBits(p, t) {
+  const key = Math.round(p * 400) + (p > 0 && p < 1 ? Math.floor(t * 20) * 1000 : 0);
+  if (key === lastBits) return;
+  lastBits = key;
+  const W = 800, n = 32, pad = 40, cell = (W - pad * 2) / n;
+  bctx.clearRect(0, 0, W, W);
+  for (let i = 0; i < 1024; i++) {
+    const r = Math.floor(i / n), c = i % n;
+    const d = (r + c) / (2 * n - 2);
+    const v = clamp((p * 1.35 - d) / .35);
+    if (v <= 0) continue;
+    const x = pad + c * cell, y = pad + r * cell, s = cell - 5;
+    const flash = v < 1 ? 1 - v : 0;
+    bctx.globalAlpha = v;
+    bctx.fillStyle = BITS[i] ? `rgb(${47 + flash * 200},${245},${185 + flash * 70})` : `rgba(255,255,255,${.07 + flash * .6})`;
+    const g = (1 - v) * 6;
+    bctx.beginPath();
+    bctx.roundRect(x + g, y + g, s - 2 * g, s - 2 * g, 3);
+    bctx.fill();
+  }
+  bctx.globalAlpha = 1;
+}
+
+/* ---------------- particles ---------------- */
+const fx = $("fx");
+const DPR = Math.min(window.devicePixelRatio || 1, 2);
+fx.width = 1600 * DPR; fx.height = 900 * DPR;
+const ctx = fx.getContext("2d");
+ctx.scale(DPR, DPR);
+const P = [];
+(function buildParticles() {
+  // targets sampled from the app logo (docs/logo.svg, 64 x 64 units, centred on 32,32)
+  const tg = [];                                   // [x, y, size, alpha] in logo units
+  const rnd = (a) => (Math.random() - .5) * a;
+  const rrect = (n) => {                           // tile outline, rounded corners r 14.25
+    const r = 14.25, L = 62.5 - 2 * r;
+    for (let i = 0; i < n; i++) {
+      const u = (i / n) * (4 * L + 2 * Math.PI * r);
+      let d = u, x, y;
+      const seg = [L, Math.PI * r / 2];
+      for (let side = 0; side < 4; side++) {
+        const ang0 = side * Math.PI / 2;
+        if (d < L) {                               // straight edge
+          const t = d / L;
+          [x, y] = [[r + .75 + t * L, .75], [63.25, r + .75 + t * L], [63.25 - r - t * L, 63.25], [.75, 63.25 - r - t * L]][side];
+          break;
+        }
+        d -= L;
+        if (d < seg[1]) {                          // corner arc
+          const a = -Math.PI / 2 + ang0 + d / r;
+          const c = [[63.25 - r, .75 + r], [63.25 - r, 63.25 - r], [.75 + r, 63.25 - r], [.75 + r, .75 + r]][side];
+          [x, y] = [c[0] + Math.cos(a) * r, c[1] + Math.sin(a) * r];
+          break;
+        }
+        d -= seg[1];
+      }
+      tg.push([x, y, .9, .35]);
+    }
+  };
+  rrect(260);
+  // one corner bracket: down the side, round the corner, along the top. The other three are
+  // the same bracket turned by 90 degrees about the centre.
+  const bracket = [];
+  for (let i = 0; i <= 14; i++) bracket.push([11, 22 - i * .5]);
+  for (let i = 0; i <= 12; i++) { const a = Math.PI + (i / 12) * Math.PI / 2; bracket.push([15 + Math.cos(a) * 4, 15 + Math.sin(a) * 4]); }
+  for (let i = 0; i <= 14; i++) bracket.push([15 + i * .5, 11]);
+  for (let q = 0; q < 4; q++) for (const [bx, by] of bracket) for (let k = 0; k < 3; k++) {
+    let x = bx + rnd(3.4), y = by + rnd(3.4);
+    for (let r = 0; r < q; r++) [x, y] = [64 - y, x];
+    tg.push([x, y, 1.25, 1]);
+  }
+  // the mint disc (r 14) with the dark keyhole cut out of it
+  const inKey = (x, y) => Math.hypot(x - 32, y - 28.5) < 5.2 ||
+    (y > 31 && y < 40.8 && Math.abs(x - 32) < 2.6 + (y - 32.77) / 7.73 * 1.6 + .3);
+  let n = 0;
+  while (n < 900) {
+    const a = Math.random() * Math.PI * 2, r = 14 * Math.sqrt(Math.random());
+    const x = 32 + Math.cos(a) * r, y = 32 + Math.sin(a) * r;
+    if (inKey(x, y)) continue;
+    tg.push([x, y, r > 12.8 ? 1.2 : 1.05, 1]); n++;
+  }
+  for (const [x, y, sz, am] of tg) {
+    P.push({ tx: x - 32, ty: y - 32, s: sz, am, x: Math.random() * 1600, y: Math.random() * 900,
+      vx: (Math.random() - .5) * .3, vy: (Math.random() - .5) * .3, ph: Math.random() * 6.28 });
+  }
+  for (let i = 0; i < 300; i++) P.push({ tx: null, x: Math.random() * 1600, y: Math.random() * 900, vx: (Math.random() - .5) * .25, vy: (Math.random() - .5) * .25, ph: Math.random() * 6.28, s: .8 + Math.random() });
+})();
+let scRGB = [47, 245, 185];
+const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+function drawParticles(S, t) {
+  ctx.clearRect(0, 0, 1600, 900);
+  const target = hex(S.sc);
+  scRGB = scRGB.map((v, i) => v + (target[i] - v) * .06);
+  const [r, g, b] = scRGB.map(Math.round);
+  const mix = S.eyeMix, cx = 800, cy = S.eyeY, sc = S.eyeScale;
+  ctx.globalCompositeOperation = "lighter";
+  for (let i = 0; i < P.length; i++) {
+    const p = P[i];
+    p.x += p.vx + Math.sin(t * .4 + p.ph) * .12; p.y += p.vy + Math.cos(t * .35 + p.ph) * .12;
+    if (p.x < -20) p.x = 1620; if (p.x > 1620) p.x = -20; if (p.y < -20) p.y = 920; if (p.y > 920) p.y = -20;
+    let x = p.x, y = p.y, a = .22 * S.pAlpha, s = p.s;
+    if (p.tx !== null && mix > 0) {
+      const k = 6 * sc;
+      const q = clamp(mix * 1.25 - (i % 50) / 50 * .25);
+      const e = q * q * (3 - 2 * q);
+      const breathe = 1 + Math.sin(t * 1.6) * .012;
+      x = lerp(p.x, cx + p.tx * k * breathe, e); y = lerp(p.y, cy + p.ty * k * breathe, e);
+      a = lerp(a, .9 * p.am, e) * (.78 + .22 * Math.sin(t * 3 + p.ph));
+      s = lerp(s, p.s * 1.3 * Math.max(sc, .7), e);
+    }
+    ctx.fillStyle = `rgba(${r},${g},${b},${a})`;
+    ctx.fillRect(x - s, y - s, s * 2, s * 2);
+  }
+  if (mix > .05) {
+    const gr = ctx.createRadialGradient(cx, cy, 0, cx, cy, 300 * sc);
+    gr.addColorStop(0, `rgba(${r},${g},${b},${.16 * mix})`);
+    gr.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = gr;
+    ctx.fillRect(cx - 300, cy - 300, 600, 600);
+  }
+  ctx.globalCompositeOperation = "source-over";
+}
+
+/* ---------------- render ---------------- */
+const cache = {};
+function setOnce(key, v, fn) { if (cache[key] !== v) { cache[key] = v; fn(v); } }
+const layers = { intro: $("intro"), rig: $("rig"), setup: $("setup"), tech: $("tech"), outro: $("outro") };
+const chipEls = [...chips.children];
+const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+function render(S, t) {
+  document.documentElement.style.setProperty("--sc", S.sc);
+  for (const k in layers) setOnce("L" + k, S.layer === k, (on) => layers[k].classList.toggle("on", on));
+  setOnce("intro", S.introT, (v) => { layers.intro.classList.toggle("t1", v >= 1); layers.intro.classList.toggle("t2", v >= 2); });
+  setOnce("outro", S.outroT, (v) => { ["t1", "t2", "t3"].forEach((c, i) => layers.outro.classList.toggle(c, v >= i + 1)); });
+  setOnce("cap", S.cap, (v) => capEls.forEach((c, i) => c.classList.toggle("on", i === v)));
+  setOnce("chipsHide", S.layer === "intro" || S.layer === "outro", (v) => chips.classList.toggle("hide", v));
+  chipEls.forEach((c, i) => {
+    const a = CH[i].t, b = i + 1 < CH.length ? CH[i + 1].t : END;
+    c.querySelector(".fill").style.width = clamp((t - a) / (b - a)) * 100 + "%";
+    c.classList.toggle("cur", i === S.chapter);
+  });
+
+  if (S.layer === "rig") {
+    for (const n of ["onlooker", "owner", "stranger"]) renderFace(n, S.faces[n], S, t);
+    const w = $("widget");
+    setOnce("state", S.state, (v) => {
+      w.dataset.s = v; $("wword").textContent = WORD[v] || ""; $("wline").textContent = LINE[v] || "";
+    });
+    setOnce("bump", S.bump, () => { w.classList.remove("bump"); void w.offsetWidth; w.classList.add("bump"); });
+    const sc = S.score;
+    $("mval").style.width = (sc === null ? 0 : sc * 100) + "%";
+    setOnce("mnum", sc === null ? "—" : sc.toFixed(2), (v) => { $("mnum").textContent = v; $("hscore").textContent = v; });
+    setOnce("ringOn", S.ring.on, (v) => $("timer").classList.toggle("on", v));
+    $("tfg").setAttribute("stroke-dashoffset", 113.1 * S.ring.p);
+    setOnce("shield", S.shield, (v) => $("shield").classList.toggle("on", v));
+    setOnce("lock", S.lock, (v) => $("lock").classList.toggle("on", v));
+    setOnce("why", S.why, (v) => { $("why").textContent = v; });
+    const lids = $("lids").children;
+    lids[0].style.transform = `translateY(${lerp(-102, 0, S.lids)}%)`;
+    lids[1].style.transform = `translateY(${lerp(102, 0, S.lids)}%)`;
+    setOnce("tag", S.tag + S.tagGood, () => {
+      const el = $("camtag");
+      if (S.tag) el.textContent = S.tag;
+      el.classList.toggle("on", !!S.tag); el.classList.toggle("good", S.tagGood);
+    });
+    setOnce("note", S.note + S.noteRed, () => {
+      const el = $("note");
+      if (S.note) el.textContent = S.note;
+      el.classList.toggle("on", !!S.note); el.classList.toggle("red", S.noteRed);
+    });
+    setOnce("exposed", S.exposed, (v) => $("screen").classList.toggle("exposed", v));
+    setOnce("glitch", S.glitch, (v) => $("cam").classList.toggle("glitch", v));
+    setOnce("camoff", S.lock && !S.glitch, (v) => $("cam").classList.toggle("off", v));
+    setOnce("webcam", S.webcam && !S.lock, (v) => $("webcam").classList.toggle("live", v));
+    const o = S.faces.owner, f = o.o > .5 ? o : S.faces.stranger;
+    const yaw = Math.round(f.turn * 28), gz = (f.gaze * .3 + f.turn * .05).toFixed(2);
+    setOnce("hyaw", yaw, (v) => { $("hyaw").textContent = (v >= 0 ? "+" : "") + v + "°"; });
+    setOnce("hgaze", gz, (v) => { $("hgaze").textContent = v; });
+    const nf = ["owner", "stranger", "onlooker"].filter((n) => S.faces[n].o > .5).length;
+    setOnce("hfaces", S.glitch ? 0 : nf, (v) => { $("hfaces").textContent = v; });
+    const secs = Math.floor(t);
+    setOnce("clock", secs, () => { $("hudclock").textContent = `10:42:${String(secs % 60).padStart(2, "0")}`; });
+  }
+
+  if (S.layer === "setup") {
+    bigLm.forEach((d, i) => { d.style.opacity = clamp(S.lmP * 1.4 - (i / bigLm.length) * .4); });
+    const cr = cropRect(S.cropP);
+    $("croppath").setAttribute("d", cr.d);
+    $("crop").style.opacity = S.cropP > 0 ? 1 : 0;
+    $("croptx").setAttribute("x", cr.r.x0); $("croptx").setAttribute("y", cr.r.y0 - 12);
+    setOnce("frames", S.frames, (n) => { [...film.children].forEach((d, i) => d.classList.toggle("got", i < n)); $("fcount").textContent = n; });
+    setOnce("arrow", !!S.arrow, (v) => $("arrow").classList.toggle("on", v));
+    drawBits(S.bitsP, t);
+    setOnce("kv", S.kv, (v) => [1, 2, 3].forEach((i) => $("kv" + i).classList.toggle("on", v >= i)));
+  }
+
+  if (S.layer === "tech") {
+    const p = S.techP, n = NODES.length;
+    $("rprog").style.width = p * 100 + "%";
+    const pk = $("pkt");
+    pk.style.left = 140 + p * 1320 + "px";
+    pk.style.opacity = p > 0 && p < 1 ? 1 : 0;
+    [...nodesEl.children].forEach((d, i) => d.classList.toggle("on", p >= i / (n - 1) - .001));
+    setOnce("cards", S.cards, (v) => $("cards").classList.toggle("on", v));
+  }
+
+  if (S.layer === "outro") {
+    const s = S.stats;
+    $("st1").textContent = Math.round(s * 3) + " s";
+    $("st2").textContent = "0";
+    $("st3").textContent = (s * 12.4).toFixed(1) + "%";
+    $("st4").textContent = "0";
+  }
+  const lg = $("logo"), k = 6 * S.eyeScale * (1 + Math.sin(t * 1.6) * .012) * lerp(.94, 1, S.logoA);
+  lg.style.opacity = S.logoA;
+  lg.style.width = lg.style.height = 64 * k + "px";
+  lg.style.transform = `translate(${800 - 32 * k}px, ${S.eyeY - 32 * k}px)`;
+  drawParticles(S, t);
+}
+
+/* ---------------- player ---------------- */
+let T = 0, playing = true, last = performance.now();
+function seek(t) {
+  T = clamp(t, 0, END);
+  document.body.classList.add("no-anim");
+  for (const k in cache) delete cache[k];
+  lastBits = -1;
+  render(compute(T), T);
+  void document.body.offsetWidth;
+  requestAnimationFrame(() => document.body.classList.remove("no-anim"));
+}
+function frame(now) {
+  const dt = Math.min(.1, (now - last) / 1000);
+  last = now;
+  if (playing) { T += dt; if (T >= END) { T = END; setPlaying(false); } }
+  render(compute(T), T);
+  $("pf").style.width = (T / END) * 100 + "%";
+  $("kn").style.left = (T / END) * 100 + "%";
+  setOnce("tc", Math.floor(T), () => { $("tc").textContent = `${fmt(T)} / ${fmt(END)}`; });
+  requestAnimationFrame(frame);
+}
+function setPlaying(v) {
+  playing = v;
+  $("ppi").innerHTML = v ? '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>' : '<path d="M7 4l13 8-13 8z"/>';
+}
+function chapterJump(d) {
+  const cur = CH.reduce((c, ch, i) => (T >= ch.t ? i : c), 0);
+  const i = clamp(cur + d, 0, CH.length - 1);
+  seek(d < 0 && T - CH[cur].t > 1.5 ? CH[cur].t + .01 : CH[i].t + .01);
+}
+$("pp").onclick = () => { if (T >= END) seek(0); setPlaying(!playing); };
+$("prev").onclick = () => chapterJump(-1);
+$("next").onclick = () => chapterJump(1);
+$("replay").onclick = () => { seek(0); setPlaying(true); };
+$("fs").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
+const scrub = $("scrub");
+CH.forEach((c) => { const k = document.createElement("i"); k.className = "tk"; k.style.left = (c.t / END) * 100 + "%"; scrub.appendChild(k); });
+let dragging = false;
+const scrubTo = (e) => { const r = scrub.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * END); };
+scrub.addEventListener("pointerdown", (e) => { dragging = true; scrub.setPointerCapture(e.pointerId); scrubTo(e); });
+scrub.addEventListener("pointermove", (e) => dragging && scrubTo(e));
+scrub.addEventListener("pointerup", () => { dragging = false; });
+addEventListener("keydown", (e) => {
+  if (e.code === "Space") { e.preventDefault(); $("pp").click(); }
+  else if (e.code === "ArrowRight") chapterJump(1);
+  else if (e.code === "ArrowLeft") chapterJump(-1);
+  else if (e.code === "KeyF") $("fs").click();
+  else if (e.code === "KeyR") $("replay").click();
+});
+let idleT;
+addEventListener("pointermove", () => { document.body.classList.remove("idle"); clearTimeout(idleT); idleT = setTimeout(() => playing && document.body.classList.add("idle"), 2200); });
+
+function fit() {
+  const s = Math.min(innerWidth / 1600, innerHeight / 900);
+  $("stage").style.transform = `scale(${s}) translate(-50%, -50%)`;
+}
+addEventListener("resize", fit);
+fit();
+const q = new URLSearchParams(location.search);
+if (q.has("t")) seek(parseFloat(q.get("t")));
+if (q.has("paused")) setPlaying(false);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
