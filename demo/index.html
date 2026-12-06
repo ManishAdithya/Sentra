@@ -323,6 +323,8 @@ body.idle #ctl { opacity: 0; transform: translateX(-50%) translateY(12px); }
 #hint { white-space: nowrap; position: fixed; left: 50%; transform: translateX(-50%); bottom: 76px; font: 500 11px var(--mono); color: var(--faint); letter-spacing: .06em; z-index: 50; transition: opacity .5s; }
 body.idle #hint { opacity: 0; }
 .no-anim, .no-anim * { transition: none !important; }
+body.capture #ctl, body.capture #hint { display: none; }
+body.capture { cursor: none; }
 @media (max-width: 900px) { #hint { display: none; } }
 </style>
 </head>
@@ -945,7 +947,7 @@ function drawBits(p, t) {
 
 /* ---------------- particles ---------------- */
 const fx = $("fx");
-const DPR = Math.min(window.devicePixelRatio || 1, 2);
+const DPR = Math.min(3, (window.devicePixelRatio || 1) * Math.max(1, Math.min(innerWidth / 1600, innerHeight / 900)));
 fx.width = 1600 * DPR; fx.height = 900 * DPR;
 const ctx = fx.getContext("2d");
 ctx.scale(DPR, DPR);
@@ -1202,7 +1204,29 @@ fit();
 const q = new URLSearchParams(location.search);
 if (q.has("t")) seek(parseFloat(q.get("t")));
 if (q.has("paused")) setPlaying(false);
-requestAnimationFrame(frame);
+if (q.has("capture")) {
+  // Video export: time is stepped by the recorder, one frame at a time. CSS transitions and
+  // animations are paused and moved forward by exactly one frame per step, so the video
+  // plays at the right speed however long each screenshot takes.
+  document.body.classList.add("capture");
+  setPlaying(false);
+  const tracked = new Map();
+  window.__END = END;
+  window.__step = (t, dt) => {
+    render(compute(t), t);
+    void document.body.offsetWidth;
+    for (const a of document.getAnimations()) if (!tracked.has(a)) { tracked.set(a, 0); a.pause(); }
+    for (const [a, el] of tracked) {
+      if (a.playState === "idle") { tracked.delete(a); continue; }
+      const end = a.effect ? a.effect.getComputedTiming().endTime : Infinity;
+      if (end !== Infinity && el > end) { a.finish(); tracked.delete(a); continue; }
+      a.currentTime = el;
+      tracked.set(a, el + dt * 1000);
+    }
+  };
+} else {
+  requestAnimationFrame(frame);
+}
 </script>
 </body>
 </html>
