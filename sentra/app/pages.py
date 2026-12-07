@@ -353,7 +353,7 @@ class CapturePage(Page):
             self._dots(False)
             self.timebar.hide()
         else:
-            self.eyebrow.setText("LIVENESS CHECK")
+            self.eyebrow.setText("STEP 1 OF 2 · LIVENESS CHECK" if mode == "add_look" else "LIVENESS CHECK")
             self.title.setText("Blink when asked")
             self.instr.setText("A photo can't blink. Blink exactly the number of times shown, at a "
                                "normal pace.")
@@ -380,7 +380,9 @@ class CapturePage(Page):
             return
         self.hint.setText(out.get("hint", "") if out.get("hint") != "No face detected" else
                           "Move into view of the camera")
-        if self.mode == "enrol":
+        if self.mode == "add_look" and out.get("phase") in ("switch", "capture2"):
+            self._second_step(out)
+        elif self.mode == "enrol":
             pr = out.get("progress", 0.0)
             self.ring.set(pr, f"{int(pr * 100)}%")
         else:
@@ -390,6 +392,26 @@ class CapturePage(Page):
                 self.big.setText(f"Blink <span style='color:{T.ACCENT}'>{n}x</span>")
                 self._dots(True, n, seen)
                 self.timebar.set(ch["remaining"] / max(ch["window"], 0.1))
+
+    def _second_step(self, out):
+        """'Add a look', after the check: time to change glasses, then capture the new look."""
+        self.eyebrow.setText("STEP 2 OF 2 · NEW LOOK")
+        self.big.hide()
+        self._dots(False)
+        if out["phase"] == "switch":
+            self.title.setText("Glasses on, or off")
+            self.instr.setText("Put your glasses on (or take them off). Stay in front of the camera: "
+                               "Sentra keeps watching that it's still you.")
+            self.timebar.show()
+            self.timebar.set(out.get("switch_remaining", 0.0) / 6.0)
+            self.ring.hide()
+        else:
+            self.title.setText("Look at the camera")
+            self.instr.setText("Hold still with your eyes open while Sentra captures the new look.")
+            self.timebar.hide()
+            self.ring.show()
+            pr = out.get("progress", 0.0)
+            self.ring.set(pr, f"{int(pr * 100)}%")
 
     def show_result(self, ok, title, detail):
         self.title.setText(title)
@@ -719,6 +741,7 @@ SENSITIVITY = [("Relaxed", 0.63), ("Balanced", 0.66), ("Strict", 0.68)]
 class SettingsPage(Page):
     changed = Signal()
     switch_profile = Signal()
+    add_look = Signal()
 
     def __init__(self):
         super().__init__()
@@ -727,7 +750,14 @@ class SettingsPage(Page):
         self.profile_sub = label("", T.body_font(13), "Muted")
         sw = button("Use a different profile", "Secondary")
         sw.clicked.connect(self.switch_profile)
-        prof = self._section("PROFILE", [(vbox(self.profile, self.profile_sub, spacing=2), sw)])
+        self.look_btn = button("Add a look", "Secondary")
+        self.look_btn.clicked.connect(self.add_look)
+        self.look_sub = label("", T.body_font(13), "Muted", wrap=True)
+        prof = self._section("PROFILE", [
+            (vbox(self.profile, self.profile_sub, spacing=2), sw),
+            (vbox(label("Glasses on and off", T.body_font(15, W.DemiBold)), self.look_sub, spacing=2),
+             self.look_btn),
+        ])
 
         self.away = QSlider(Qt.Orientation.Horizontal)
         self.away.setRange(5, 60)
@@ -826,8 +856,14 @@ class SettingsPage(Page):
         c.setLayout(lay)
         return c
 
-    def load(self, cfg, enrolled_on, autostart_on):
+    def load(self, cfg, enrolled_on, autostart_on, looks=0):
         self.cfg = None                                       # don't save while populating
+        from periocular.system import MAX_LOOKS
+        self.look_sub.setText(
+            "Wear glasses only some of the time? Add a second look so Sentra knows you both ways. "
+            "You confirm it's you first, then put them on or take them off." if not looks else
+            f"{1 + looks} looks enrolled. Revoking your profile removes them all.")
+        self.look_btn.setEnabled(looks < MAX_LOOKS)
         self.profile.setText(cfg.user or "No profile")
         self.profile_sub.setText(f"Enrolled {enrolled_on}" if enrolled_on else "")
         self.away.setValue(int(cfg.away_s))

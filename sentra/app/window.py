@@ -328,6 +328,7 @@ class MainWindow(QWidget):
         p["home"].resume.connect(lambda: self.engine and self.engine.resume())
         p["home"].present.connect(self._set_presenting)
         p["settings"].switch_profile.connect(self._switch_profile)
+        p["settings"].add_look.connect(self._add_look)
         p["settings"].changed.connect(self._settings_changed)
 
     def goto(self, key):
@@ -343,7 +344,7 @@ class MainWindow(QWidget):
             page.user = self.cfg.user
         if key == "settings":
             rec = self.auth.store.db.get(self.cfg.user, {}) if self.auth else {}
-            page.load(self.cfg, rec.get("enrolled", "")[:10], autostart.is_enabled())
+            page.load(self.cfg, rec.get("enrolled", "")[:10], autostart.is_enabled(), len(rec.get("looks", [])))
         self.stack.setCurrentWidget(page)
         page.on_show()
         if snap is not None:
@@ -404,7 +405,17 @@ class MainWindow(QWidget):
         if self.engine:
             self._stop_guard()
             return
+        self.pin_purpose = "verify"
         self.p["pin"].prepare(self.cfg.user)
+        self.goto("pin")
+
+    def _add_look(self):
+        """Second enrolled look (glasses on / off). Needs the camera, so guarding stops first;
+        the owner then proves who they are (PIN + blinks + match) before the new look is taken."""
+        if self.engine:
+            self._stop_guard()
+        self.pin_purpose = "add_look"
+        self.p["pin"].prepare(self.cfg.user, eyebrow="ADD A LOOK")
         self.goto("pin")
 
     def _arm_with_pin(self, pin):
@@ -412,7 +423,7 @@ class MainWindow(QWidget):
         if wait > 0:
             self.p["pin"].fail(f"Too many tries. Wait {wait} s before trying again.")
             return
-        self._capture("verify", self.cfg.user, pin)
+        self._capture(getattr(self, "pin_purpose", "verify"), self.cfg.user, pin)
 
     def _capture(self, mode, user, pin):
         self.pending = (mode, user, pin)
@@ -428,12 +439,13 @@ class MainWindow(QWidget):
             self.worker.cancel()
             return                                    # _capture_done will navigate
         mode = self.pending[0] if getattr(self, "pending", None) else "verify"
-        self.goto("profile" if mode == "enrol" else "home")
+        self.goto({"enrol": "profile", "add_look": "settings"}.get(mode, "home"))
 
     def _retry_capture(self):
         mode, user, pin = self.pending
-        if mode == "verify":
-            self.p["pin"].prepare(user)
+        if mode in ("verify", "add_look"):
+            self.pin_purpose = mode
+            self.p["pin"].prepare(user, eyebrow="ADD A LOOK" if mode == "add_look" else "START GUARDING")
             self.goto("pin")
         else:
             self._capture(mode, user, pin)
@@ -444,7 +456,12 @@ class MainWindow(QWidget):
         cap = self.p["capture"]
         reason = res.get("reason", "")
         if reason == "Cancelled":
-            self.goto("profile" if mode == "enrol" else "home")
+            self.goto({"enrol": "profile", "add_look": "settings"}.get(mode, "home"))
+            return
+        if mode == "add_look" and res.get("ok"):
+            cap.show_result(True, "Look added", f"Sentra now knows you {1 + res.get('looks', 1)} ways. "
+                            "Start guarding again from Home.")
+            QTimer.singleShot(1800, lambda: self.goto("settings"))
             return
         if mode == "enrol":
             if res.get("ok"):
@@ -457,6 +474,10 @@ class MainWindow(QWidget):
                 cap.show_result(False, "Couldn't capture", reason)
             return
         score = res.get("score")
+        if mode == "add_look" and not res.get("ok") and reason not in (
+                "too many attempts", "liveness failed", "biometric mismatch"):
+            cap.show_result(False, "Couldn't add the look", reason)
+            return
         if res.get("ok"):
             cap.show_result(True, "It's you", f"Match {score:.2f}. Guarding starts now.")
             self._begin_guard(user, pin, score)

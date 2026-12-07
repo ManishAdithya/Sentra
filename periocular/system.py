@@ -11,6 +11,13 @@ from .detect import periocular_crop
 from .features import DeepDescriptor, Projector, describe
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
+MAX_LOOKS = 2                       # extra enrolled looks per user (e.g. with / without glasses)
+LOOK_MIN_SIMILARITY = 0.55          # a new look must still resemble an enrolled one (unrelated people ~0.5)
+
+
+def templates(rec):
+    """Every BioHash template of a user record: the first enrolment, then any added looks."""
+    return [rec["template"]] + list(rec.get("looks", []))
 
 
 class Embedder:
@@ -155,11 +162,11 @@ class PeriocularAuth:
             self.store.log(event="verify_throttled", user=user, wait_s=wait)
             return {"accepted": False, "reason": "too many attempts", "score": None, "retry_in": wait}
         seed = bh.derive_seed(pin, bytes.fromhex(rec["salt"]))
-        tmpl = bh.from_hex(rec["template"], rec["bits"])
         mean = embeddings.mean(0)
         mean /= np.linalg.norm(mean)
         probe = bh.biohash(mean, seed)[0]
-        score = float(bh.similarity(probe, tmpl)[0, 0])
+        # the best match over every enrolled look (the first enrolment, plus e.g. "with glasses")
+        score = max(float(bh.similarity(probe, bh.from_hex(h, rec["bits"]))[0, 0]) for h in templates(rec))
         accepted = bool(live and score >= self.threshold)
         reason = "ok" if accepted else ("liveness failed" if not live else "biometric mismatch")
         self.store.log(event="verify", user=user, score=round(score, 4), live=live,
@@ -167,6 +174,38 @@ class PeriocularAuth:
         self.store.record_attempt(user, accepted)
         return {"accepted": accepted, "reason": reason, "score": score, "threshold": self.threshold,
                 "probe": bh.to_hex(probe), "template": rec["template"], "bits": rec["bits"]}
+
+    def add_look(self, user, pin, verify_embeddings, new_embeddings, live=True):
+        """Add a second look (e.g. with glasses) to an enrolled user. Only after the owner passes a
+        full verification (liveness + PIN + biometric) as they are enrolled now; the caller must make
+        sure the new frames come from the same person, straight after that verification. The new
+        template uses the same key, so it is as revocable as the first: revoking removes all looks."""
+        res = self.verify(user, pin, verify_embeddings, live=live)
+        if not res["accepted"]:
+            self.store.log(event="add_look_refused", user=user, reason=res["reason"])
+            return {**res, "added": False}
+        rec = self.store.db[user]
+        looks = rec.setdefault("looks", [])
+        if len(looks) >= MAX_LOOKS:
+            self.store.log(event="add_look_refused", user=user, reason="too many looks")
+            return {**res, "added": False, "reason": f"already {MAX_LOOKS} extra looks; revoke and re-enrol to reset"}
+        seed = bh.derive_seed(pin, bytes.fromhex(rec["salt"]))
+        mean = new_embeddings.mean(0)
+        mean /= np.linalg.norm(mean)
+        new = bh.biohash(mean, seed)[0]
+        # glasses change the eye region, but it is still the same person: well above the ~0.5 of two
+        # unrelated people (an owner with glasses scored ~0.6 in the volunteer pilot)
+        sim = max(float(bh.similarity(new, bh.from_hex(h, rec["bits"]))[0, 0]) for h in templates(rec))
+        if sim < LOOK_MIN_SIMILARITY:
+            self.store.log(event="add_look_refused", user=user, reason="new look unlike the owner",
+                           score=round(sim, 4))
+            return {**res, "added": False, "new_look_score": sim,
+                    "reason": "The new look doesn't resemble your enrolled one enough. Stay in view and try again."}
+        looks.append(bh.to_hex(new))
+        self.store.save()
+        self.store.log(event="add_look", user=user, looks=len(looks), frames=len(new_embeddings),
+                       score=round(sim, 4))
+        return {**res, "added": True, "looks": len(looks), "new_look_score": sim}
 
     def revoke(self, user, pin, embeddings, live=True):
         """Delete a (possibly compromised) template, but only after the owner passes a full

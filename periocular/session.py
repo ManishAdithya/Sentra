@@ -19,6 +19,10 @@ FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365
 IRIS_R, IRIS_L = [468, 469, 470, 471, 472], [473, 474, 475, 476, 477]
 
 ENROL_FRAMES, VERIFY_FRAMES, MIN_IOD, CHALLENGE_S = 20, 10, 55, 5.0
+# "add a look": after the verification the person has SWITCH_S to put glasses on (or off), then the new
+# look is captured. Between the two the face must never be lost for long or jump: a different person
+# can't take the seat and enrol their own eyes.
+SWITCH_S, MAX_GAP_S, MAX_JUMP_IOD = 6.0, 2.0, 0.6
 
 
 class Session:
@@ -35,6 +39,7 @@ class Session:
         self.mode, self.phase, self.user, self.pin = None, "idle", None, None
         self.frames, self.last_cap, self.challenge, self.result = [], 0.0, None, None
         self.started = 0.0
+        self.frames2, self.switch_t, self.anchor = [], None, None
 
     # ---------- commands ----------
     def start(self, mode, user, pin):
@@ -46,7 +51,7 @@ class Session:
         if mode == "enrol" and self.auth.exists(user):
             self.auth.store.log(event="enrol_refused", user=user, reason="username already enrolled")
             return f"'{user}' is already enrolled. Revoke it first (requires verification)."
-        if mode in ("verify", "revoke") and not self.auth.exists(user):
+        if mode in ("verify", "revoke", "add_look") and not self.auth.exists(user):
             return f"'{user}' is not enrolled"
         self.reset()
         self.mode, self.user, self.pin, self.phase, self.started = mode, user, pin, "capture", time.time()
@@ -68,6 +73,8 @@ class Session:
         out = {"w": w, "h": h, "face": pts is not None, "phase": self.phase, "mode": self.mode, "user": self.user}
         if pts is None:
             out["hint"] = "No face detected"
+            if self.phase in ("switch", "capture2") and self.anchor and now - self.anchor[2] > MAX_GAP_S:
+                return self._lost(out, now)
             if self.challenge and self.phase == "capture" and self.challenge.status(now) != "running":
                 self.live = self.challenge.status(now) == "pass"
                 self.phase = "compute" if len(self.frames) >= 3 else "fail_frames"
@@ -82,6 +89,8 @@ class Session:
         close_enough = iod >= MIN_IOD
         good = eyes_open and close_enough
         crop = periocular_crop(gray, pts)
+        if self.phase in ("switch", "capture2") and not self._same_person(r, l, iod, now):
+            return self._lost(out, now)
         n = lambda idx: (pts[idx] / [w, h]).round(4).tolist()
         c = (r + l) / 2
         ang = np.arctan2(l[1] - r[1], l[0] - r[0])
@@ -113,12 +122,47 @@ class Session:
                 if st != "running":
                     self.live = st == "pass"
                     self.phase = "compute" if len(self.frames) >= 3 else "fail_frames"
+                    if self.mode == "add_look" and self.live and len(self.frames) >= 3:
+                        self.phase, self.switch_t = "switch", now
+                if self.mode == "add_look":
+                    self.anchor = ((r + l) / 2, iod, now)
+        elif self.phase == "switch":
+            out["hint"] = "Now put your glasses on, or take them off"
+            out["switch_remaining"] = max(0.0, SWITCH_S - (now - self.switch_t))
+            if now - self.switch_t >= SWITCH_S:
+                self.phase = "capture2"
+        elif self.phase == "capture2":
+            if good and now - self.last_cap > 0.12:
+                self.frames2.append(crop); self.last_cap = now
+            if len(self.frames2) >= ENROL_FRAMES:
+                self.phase = "compute"
         return self._progress(out, now)
+
+    def _same_person(self, r, l, iod, now):
+        """The face seen now continues the one that was just verified: never lost for more than
+        MAX_GAP_S, no jump in position and no sudden change of size."""
+        if self.anchor is None:
+            return False
+        mid, iod0, t0 = self.anchor
+        ok = (now - t0 <= MAX_GAP_S and float(np.linalg.norm((r + l) / 2 - mid)) <= MAX_JUMP_IOD * iod0
+              and 0.75 <= iod / iod0 <= 1.33)
+        if ok:
+            self.anchor = ((r + l) / 2, iod, now)
+        return ok
+
+    def _lost(self, out, now):
+        self.result = {"kind": self.mode, "ok": False, "user": self.user,
+                       "reason": "Lost track of you between the two steps. Stay in view and try again."}
+        self.phase = "done"
+        out["phase"] = "done"
+        return out
 
     def _progress(self, out, now):
         out["phase"] = self.phase
         if self.mode == "enrol":
             out["progress"] = min(1.0, len(self.frames) / ENROL_FRAMES)
+        elif self.phase in ("switch", "capture2", "compute") and self.mode == "add_look":
+            out["progress"] = min(1.0, len(self.frames2) / ENROL_FRAMES)
         elif self.challenge:
             c = self.challenge
             out["challenge"] = {"required": c.required, "seen": c.counter.blinks,
@@ -142,6 +186,11 @@ class Session:
                        "template": rec["template"], "salt": rec["salt"], "bits": rec["bits"]}
             except PermissionError as e:
                 res = {"ok": False, "reason": str(e)}
+        elif mode == "add_look":
+            r = self.auth.add_look(user, pin, emb, self.auth.emb(list(self.frames2)), live=self.live)
+            res = {"ok": bool(r.get("added")), "reason": r["reason"], "score": r.get("score"),
+                   "looks": r.get("looks"), "live": self.live, "new_look_score": r.get("new_look_score"),
+                   "blinks": self.challenge.counter.blinks, "required": self.challenge.required}
         else:
             live = self.live
             r = self.auth.revoke(user, pin, emb, live=live) if mode == "revoke" else self.auth.verify(user, pin, emb, live=live)

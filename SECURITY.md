@@ -107,6 +107,12 @@ CameraSource thread ──newest frame + time──▶ Engine thread ──event
   - The code is a *similarity-preserving* projection. Someone holding the code and the key (PIN + salt) can test candidate eye embeddings against it, and the projection leaks approximate information about `e`.
   - The PIN is short. 100 000 PBKDF2 iterations slow down guessing but don't prevent it.
   - Protection relies on the code, salt and PIN not all being available to an attacker together. That's why the store is DPAPI-encrypted and why the PIN is never stored.
+- **Extra looks (glasses on / off):** a profile can hold up to 2 more codes under the same key, and the best match counts.
+  - Why: in the volunteer pilot, the owner enrolled without glasses scored about 0.62 with glasses on, below the 0.69 bar, so they were rejected every time.
+  - Adding a look needs a full verification first: PIN, the blink challenge, and a match against the current looks.
+  - The new frames must come from the same face, never lost for more than 2 s and never jumping in place or size. The new code must also still resemble an enrolled one (similarity ≥ 0.55, against about 0.5 for a stranger). Together these stop someone from enrolling their own eyes after the owner has passed the check.
+  - Revoking the profile removes every look.
+  - Cost: each extra look gives impostors one more template to match, so FAR rises slightly. The volunteer analysis reports one look against all looks.
 - **In memory while guarding:**
   - Held: the projection matrix `Q`, derived from the PIN, and the template bits.
   - Not held: the PIN, which is dropped right after arming.

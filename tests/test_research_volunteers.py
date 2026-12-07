@@ -99,3 +99,21 @@ def test_analysis_end_to_end(tmp_path):
     assert sw["other"] == "V002" and sw["detect_s"] is not None and 0 < sw["detect_s"] <= 3.0
     md = ev.report(res)
     assert "Seat swaps" in md and "print_photo" in md
+
+
+def test_second_look_fixes_glasses(tmp_path):
+    rng = np.random.default_rng(4)
+    ids = {f"V{i:03d}": rng.standard_normal(DIM) for i in range(1, 5)}
+    specs = 3.0 * rng.standard_normal(DIM)                             # glasses change the eye region a lot
+    for s, v in ids.items():
+        write(str(tmp_path), s, "enrol", *fake_task(v, 20, rng))
+        write(str(tmp_path), s, "enrol_glasses", *fake_task(v + specs, 20, rng))
+        write(str(tmp_path), s, "work", *fake_task(v, 20, rng))
+        write(str(tmp_path), s, "glasses", *fake_task(v + specs, 20, rng))
+    res = ev.analyse(ev.load(str(tmp_path)), n_boot=20)
+    g = {r["task"]: r for r in res["genuine"]}
+    assert "enrol_glasses" not in g                                    # an enrolment, not a test
+    assert g["glasses"]["FRR@deployed_one_look"] > 0.9 and g["glasses"]["FRR@deployed"] < 0.1
+    assert g["work"]["FRR@deployed"] < 0.1
+    v = {r["condition"]: r for r in res["verification"]}
+    assert v["glasses, one look only"]["EER"] > v["glasses"]["EER"]

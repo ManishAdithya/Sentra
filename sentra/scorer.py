@@ -15,8 +15,10 @@ from periocular import biohash as bh
 
 
 class OwnerScorer:
-    def __init__(self, template_hex, bits, seed, dim, window=6, min_window=3, max_age_s=3.0):
+    def __init__(self, template_hex, bits, seed, dim, window=6, min_window=3, max_age_s=3.0, looks=()):
         self.template = bh.from_hex(template_hex, bits)
+        # further enrolled looks (e.g. with glasses) under the same key; the best match counts
+        self.templates = np.stack([self.template] + [bh.from_hex(h, bits) for h in looks])
         self.P = bh.projection(seed, dim, bits)          # (bits, dim), computed once
         self.buf = deque(maxlen=window)                  # (t, track, embedding)
         self.min_window = min_window
@@ -27,13 +29,13 @@ class OwnerScorer:
     def from_store(cls, store, user, pin, dim, **kw):
         rec = store.db[user]
         seed = bh.derive_seed(pin, bytes.fromhex(rec["salt"]))
-        return cls(rec["template"], rec["bits"], seed, dim, **kw)
+        return cls(rec["template"], rec["bits"], seed, dim, looks=rec.get("looks", ()), **kw)
 
     def clone(self):
         """A fresh scorer with the same template and projection (for restarting the engine
         without asking for the PIN again). The evidence window is not copied."""
         c = OwnerScorer.__new__(OwnerScorer)
-        c.template, c.P = self.template, self.P
+        c.template, c.templates, c.P = self.template, self.templates, self.P
         c.buf = deque(maxlen=self.buf.maxlen)
         c.min_window, c.max_age_s, c.track = self.min_window, self.max_age_s, None
         return c
@@ -75,4 +77,4 @@ class OwnerScorer:
         m = np.mean([e for _, _, e in self.buf], axis=0)
         m /= np.linalg.norm(m) + 1e-12
         probe = (self.P @ m > 0).astype(np.uint8)
-        return float((probe == self.template).mean())
+        return float((probe == self.templates).mean(1).max())

@@ -29,6 +29,8 @@ from sentra.config import Config  # noqa: E402
 
 CFG = Config()
 MAX_GAP_S = 3.0
+ENROL_TASKS = ("enrol", "enrol_glasses")       # the first builds the template, the others add looks
+MULTI = {"on": True}                           # score against every enrolled look (best match)
 
 
 # ---------------------------------------------------------------- loading
@@ -112,12 +114,32 @@ class Template:
         self.vec = m / np.linalg.norm(m)
         self.P = bh.projection(zlib.crc32(subject.encode()), len(self.vec), bh.N_BITS)
         self.bits = (self.P @ self.vec > 0).astype(np.uint8)
+        self.extra_vecs, self.extra_bits = [], []
 
-    def biohash(self, W):
-        return ((W @ self.P.T > 0) == self.bits).mean(1) if len(W) else np.zeros(0)
+    def add_look(self, rec):
+        """A second enrolment (e.g. with glasses) under the same key; the best match counts."""
+        d = rec["data"]
+        if not len(d["emb"]):
+            return
+        k = usable(d, reference_pose(rec))
+        e = d["emb"][k] if k.any() else d["emb"]
+        m = e.mean(0)
+        m = m / np.linalg.norm(m)
+        self.extra_vecs.append(m)
+        self.extra_bits.append((self.P @ m > 0).astype(np.uint8))
 
-    def cosine(self, W):
-        return W @ self.vec if len(W) else np.zeros(0)
+    def biohash(self, W, multi=None):
+        if not len(W):
+            return np.zeros(0)
+        multi = MULTI["on"] if multi is None else multi
+        H = W @ self.P.T > 0
+        return np.max([(H == b).mean(1) for b in [self.bits] + (self.extra_bits if multi else [])], axis=0)
+
+    def cosine(self, W, multi=None):
+        if not len(W):
+            return np.zeros(0)
+        multi = MULTI["on"] if multi is None else multi
+        return np.max([W @ v for v in [self.vec] + (self.extra_vecs if multi else [])], axis=0)
 
 
 def blinks(d):
@@ -138,6 +160,10 @@ def analyse(recs, n_boot=500):
     for r in recs:
         by[(r["subject"], r["session"])][r["task"]] = r
     tmpl = {k: Template(k[0], v["enrol"]) for k, v in by.items() if "enrol" in v}
+    for k, T in tmpl.items():
+        for look in ENROL_TASKS[1:]:
+            if look in by[k]:
+                T.add_look(by[k][look])
     first = {}                                                  # subject -> template of the earliest session
     for (s, ses), t in sorted(tmpl.items()):
         first.setdefault(s, t)
@@ -149,7 +175,7 @@ def analyse(recs, n_boot=500):
         if own is None:
             continue
         for task, r in tasks.items():
-            if r["kind"] != "genuine" or task == "enrol" or not len(r["data"]["emb_t"]):
+            if r["kind"] != "genuine" or task in ENROL_TASKS or not len(r["data"]["emb_t"]):
                 continue
             k = usable(r["data"], own.ref)
             W, ends = windows(r["data"], k)
@@ -193,17 +219,19 @@ def analyse(recs, n_boot=500):
     # genuine scores per task: works with a single volunteer (no impostors needed)
     genuine_rows = []
     for task in tasks_seen:
-        sc, cov = [], []
+        sc, sc1, cov = [], [], []
         for w in win:
             T = tmpl.get((w["subject"], w["session"]))
             if w["task"] == task and T is not None:
                 sc += list(T.biohash(w["W"]))
+                sc1 += list(T.biohash(w["W"], multi=False))
                 cov.append(w["coverage"])
         if sc:
-            sc = np.array(sc)
+            sc, sc1 = np.array(sc), np.array(sc1)
             genuine_rows.append({"task": task, "windows": int(len(sc)), "coverage": float(np.mean(cov)),
                                  "median": float(np.median(sc)), "min": float(sc.min()),
                                  "FRR@deployed": float(np.mean(sc < CFG.owner_threshold)),
+                                 "FRR@deployed_one_look": float(np.mean(sc1 < CFG.owner_threshold)),
                                  "stranger_rate": float(np.mean(sc < CFG.stranger_threshold))})
 
     condition("all tasks, session 1", s1)
@@ -212,6 +240,12 @@ def analyse(recs, n_boot=500):
     if any(w["session"] > 1 for w in win):
         condition("session 2 vs session-1 template (ageing)", [w for w in win if w["session"] > 1],
                   same_session=False)
+    if any(T.extra_bits for T in tmpl.values()):              # ablation: the first enrolment only
+        MULTI["on"] = False
+        condition("all tasks, session 1, one look only", s1)
+        if "glasses" in tasks_seen:
+            condition("glasses, one look only", [w for w in s1 if w["task"] == "glasses"])
+        MULTI["on"] = True
 
     # attacks: attack windows vs the impersonated person's template (stolen-PIN worst case not needed:
     # the attacker presents the owner's own face, scored under the owner's key)
@@ -308,10 +342,10 @@ def report(res):
     if res.get("genuine"):
         L += ["", "## Genuine scores per task (owner vs own template)", "",
               "| Task | Frames scored | Decisions | Median score | Lowest | Rejected @ owner thr. | "
-              "Called stranger |", "|---|---|---|---|---|---|---|"]
+              "Rejected, first enrolment only | Called stranger |", "|---|---|---|---|---|---|---|---|"]
         for g in res["genuine"]:
             L.append(f"| {g['task']} | {pct(g['coverage'])} | {g['windows']} | {g['median']:.3f} | {g['min']:.3f} | "
-                     f"{pct(g['FRR@deployed'])} | {pct(g['stranger_rate'])} |")
+                     f"{pct(g['FRR@deployed'])} | {pct(g['FRR@deployed_one_look'])} | {pct(g['stranger_rate'])} |")
     if res["attacks"]:
         L += ["", "## Presentation attacks (face matcher alone, before liveness)", "",
               "| Attack | Windows | IAPMR @ deployed | IAPMR @ EER thr. | Blinks / min |", "|---|---|---|---|---|"]

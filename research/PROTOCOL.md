@@ -40,12 +40,13 @@ recording: `M` marks a moment (e.g. "came back"), `R` redoes the task, `S` skips
 | Task | Time | What the volunteer does | Tests |
 |---|---|---|---|
 | `enrol` | 20 s | Look at the screen normally | builds their template |
+| `enrol_glasses` | 20 s | Glasses on (or off, if they wear them), look at the screen; then back as before. Skip if no glasses | second template for the other look |
 | `work` | 60 s | Read the text on screen, as if working | genuine acceptance (FRR) |
 | `gaze` | 30 s | Follow the dot with the eyes, head still | eye-movement features |
 | `blink` | 30 s | Blink when the screen says so | prompted blinks (liveness) |
 | `phone` | 20 s | Look down at a phone in the lap for ~10 s, then back | head-down handling |
 | `glance` | 20 s | Turn to look at something beside you, then back | look-away handling |
-| `glasses` | 30 s | Glasses off if worn (or on, if they have some) | appearance change |
+| `glasses` | 30 s | Glasses off if worn (or on, if they have some) | appearance change, with one template vs both |
 | `mask` | 30 s | Wear a surgical / cloth mask | masked FRR |
 | `dim` | 30 s | Operator dims the room (lights off, screen only) | lighting robustness |
 | `leave` | 30 s | Stand up, walk away, come back after ~10 s (press `M` on return) | away detection |
@@ -81,6 +82,7 @@ writes `results/research/volunteers.md` and `.json`:
 * per task: EER, FRR at the deployed threshold, TAR at FAR 1%, accuracy, with
   95% confidence intervals from resampling volunteers;
 * session 1 vs session 2 (ageing);
+* one template (`enrol`) vs two templates (`enrol` + `enrol_glasses`, best match counts);
 * attacks: IAPMR, the share of attack attempts the face matcher alone accepts as the
   person, per attack type (ISO/IEC 30107-3), plus blink rate during attacks;
 * swaps: time from the switch to the first "stranger" decision;

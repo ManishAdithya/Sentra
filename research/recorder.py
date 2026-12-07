@@ -59,6 +59,8 @@ class Task:
 
 TASKS = {t.name: t for t in [
     Task("enrol", 20, "Look at the screen normally. Keep still-ish, blink as usual."),
+    Task("enrol_glasses", 20, "Second look: glasses ON if you just enrolled without them (OFF if with them). "
+                              "Look at the screen. Afterwards go back to how you were. S = skip (no glasses)."),
     Task("work", 60, "Read the text on the screen at your normal pace, as if working.", stimulus="reading"),
     Task("gaze", 30, "Keep your head still and follow the dot with your eyes.", stimulus="gaze"),
     Task("blink", 30, "Blink when the screen asks you to, as many times as it says.", stimulus="blink"),
@@ -76,7 +78,7 @@ TASKS = {t.name: t for t in [
     Task("screen_video", 20, "Operator: replay the video on a phone or tablet.", kind="attack"),
     Task("cutout", 20, "Operator: hold the eye-cut photo over your own eyes.", kind="attack"),
 ]}
-GENUINE = ["enrol", "work", "gaze", "blink", "phone", "glance", "glasses", "mask", "dim", "leave"]
+GENUINE = ["enrol", "enrol_glasses", "work", "gaze", "blink", "phone", "glance", "glasses", "mask", "dim", "leave"]
 
 
 # ---------------------------------------------------------------- per-frame features
