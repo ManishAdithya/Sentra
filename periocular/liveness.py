@@ -60,3 +60,62 @@ class BlinkChallenge:
         if self.t0 is not None and t - self.t0 >= self.window_s:
             return "pass" if n == self.required else "fail"
         return "running"
+
+
+def gaze_follow(gz, stim, max_lag=15):
+    """How well the eyes followed an on-screen dot: mean of (-corr_x, corr_y) between the dot
+    position and the measured gaze, at the best delay of 0..max_lag frames. The webcam image is
+    mirrored, so following horizontally gives a negative x correlation. ~0.7-0.9 for a person
+    following the dot, ~0.1-0.25 for a photo or a replayed video. NaN if the eyes were seen in
+    fewer than 80% of the frames."""
+    gz, stim = np.asarray(gz, float).reshape(-1, 2), np.asarray(stim, float).reshape(-1, 2)
+    ok = np.isfinite(gz).all(1) & np.isfinite(stim).all(1)
+    if len(ok) == 0 or ok.mean() < 0.8 or ok.sum() < 30:
+        return float("nan")
+    g, s = gz[ok], stim[ok]
+    best = -np.inf
+    for lag in range(0, max_lag + 1):
+        a, b = (g[lag:], s[:len(s) - lag]) if lag else (g, s)
+        if min(np.std(a[:, 0]), np.std(a[:, 1])) < 1e-9 or min(np.std(b[:, 0]), np.std(b[:, 1])) < 1e-6:
+            continue
+        cx, cy = np.corrcoef(a[:, 0], b[:, 0])[0, 1], np.corrcoef(a[:, 1], b[:, 1])[0, 1]
+        best = max(best, (-cx + cy) / 2)
+    return float(best) if np.isfinite(best) else float("nan")
+
+
+class GazeChallenge:
+    """Challenge-response against replayed video: a dot jumps between n_targets random places on
+    the screen (secure random, so a recording can't anticipate them) and the eyes must follow.
+    position(t) says where to draw the dot; update() records the measured gaze."""
+
+    def __init__(self, seconds=6.0, n_targets=5, threshold=0.5, rng=None):
+        rng = rng or random.SystemRandom()
+        self.seconds, self.threshold = seconds, threshold
+        self.targets = []
+        while len(self.targets) < n_targets:
+            p = (rng.uniform(0.12, 0.88), rng.uniform(0.15, 0.85))
+            if not self.targets or np.hypot(p[0] - self.targets[-1][0], p[1] - self.targets[-1][1]) >= 0.35:
+                self.targets.append(p)
+        self.t0 = None
+        self.gz, self.stim = [], []
+        self.score = None
+
+    def position(self, t):
+        if self.t0 is None:
+            self.t0 = t
+        k = int((t - self.t0) / (self.seconds / len(self.targets)))
+        return self.targets[min(max(k, 0), len(self.targets) - 1)]
+
+    def update(self, gaze_xy, t):
+        """gaze_xy: (horizontal, vertical) from detect.gaze, or None when the eyes weren't found."""
+        self.stim.append(self.position(t))
+        self.gz.append(gaze_xy if gaze_xy is not None else (np.nan, np.nan))
+        return self.status(t)
+
+    def status(self, t):
+        if self.t0 is None or t - self.t0 < self.seconds:
+            return "running"
+        if self.score is None:
+            s = gaze_follow(self.gz, self.stim)
+            self.score = s if np.isfinite(s) else 0.0
+        return "pass" if self.score >= self.threshold else "fail"

@@ -35,9 +35,10 @@ class CaptureWorker(QThread):
     frame = Signal(object, dict)
     done = Signal(dict)
 
-    def __init__(self, auth, mode, user, pin, camera=0, timeout_s=45):
+    def __init__(self, auth, mode, user, pin, camera=0, timeout_s=45, gaze_check=True):
         super().__init__()
         self.auth, self.mode, self.user, self.pin = auth, mode, user, pin
+        self.gaze_check = gaze_check
         self.camera, self.timeout_s = camera, timeout_s
         self._stop = False
 
@@ -46,7 +47,7 @@ class CaptureWorker(QThread):
 
     def run(self):
         from periocular.session import Session
-        sess = Session(self.auth)
+        sess = Session(self.auth, gaze_check=self.gaze_check)
         err = sess.start(self.mode, self.user, self.pin)
         if err:
             sess.close()

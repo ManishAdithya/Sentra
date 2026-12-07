@@ -429,7 +429,8 @@ class MainWindow(QWidget):
         self.pending = (mode, user, pin)
         self.p["capture"].start(mode, user)
         self.goto("capture")
-        self.worker = CaptureWorker(self.auth, mode, user, pin, camera=self.cfg.camera)
+        self.worker = CaptureWorker(self.auth, mode, user, pin, camera=self.cfg.camera,
+                                    gaze_check=self.cfg.gaze_check)
         self.worker.frame.connect(self.p["capture"].update_frame)
         self.worker.done.connect(self._capture_done)
         self.worker.start()
@@ -485,6 +486,9 @@ class MainWindow(QWidget):
             return
         if reason == "too many attempts":
             detail = f"Too many failed tries. Wait {res.get('retry_in', 30)} s, then try again."
+        elif reason == "liveness failed" and res.get("failed_step") == "gaze":
+            detail = ("Sentra couldn't see your eyes follow the dot. Keep your head still, sit at your normal "
+                      "distance and move only your eyes to each new spot.")
         elif reason == "liveness failed":
             detail = (f"You blinked {res.get('blinks')} time(s); Sentra asked for {res.get('required')}. "
                       "Try again and blink at a normal pace.")

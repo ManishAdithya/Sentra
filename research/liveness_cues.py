@@ -25,6 +25,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from research import metrics as M  # noqa: E402
+from periocular.liveness import gaze_follow  # noqa: E402,F401  (shared with the app)
 from research.eval_volunteers import blinks, load  # noqa: E402
 
 FS = 30.0                      # resampling rate for the colour signals
@@ -116,24 +117,6 @@ def planarity(landmarks, iod, step=8, min_move=0.02):
         pa = cv2.perspectiveTransform(a[None], H)[0]
         res.append(float(np.linalg.norm(pa - b, axis=1).mean() / d))
     return (float(np.median(res)), len(res)) if res else (np.nan, 0)
-
-
-# ---------------------------------------------------------------- gaze following
-def gaze_follow(gz, stim, max_lag=15):
-    """Mean of (-corr_x, corr_y) between dot and gaze at the best lag (0..max_lag frames).
-    NaN when the dot was not shown for most of the window."""
-    ok = np.isfinite(gz).all(1) & np.isfinite(stim).all(1)
-    if ok.mean() < 0.8 or ok.sum() < 30:
-        return np.nan
-    g, s = gz[ok], stim[ok]
-    best = -np.inf
-    for lag in range(0, max_lag + 1):
-        a, b = (g[lag:], s[:len(s) - lag]) if lag else (g, s)
-        if np.std(b[:, 0]) < 1e-6 or np.std(b[:, 1]) < 1e-6 or np.std(a[:, 0]) < 1e-9 or np.std(a[:, 1]) < 1e-9:
-            continue
-        cx, cy = np.corrcoef(a[:, 0], b[:, 0])[0, 1], np.corrcoef(a[:, 1], b[:, 1])[0, 1]
-        best = max(best, (-cx + cy) / 2)
-    return float(best) if np.isfinite(best) else np.nan
 
 
 # ---------------------------------------------------------------- blinks

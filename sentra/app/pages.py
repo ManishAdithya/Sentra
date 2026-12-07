@@ -302,6 +302,65 @@ class PinPage(Page):
 
 
 # =================================================================== camera capture
+class GazeDot(QWidget):
+    """Full-screen eye-movement check: a dot jumps between random places and the eyes must follow
+    it. Covers the screen the app is on (the one with the webcam, normally) so the eyes move far
+    enough to measure. Esc cancels."""
+
+    def __init__(self, on_cancel):
+        super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint |
+                         Qt.WindowType.Tool)
+        self.on_cancel = on_cancel
+        self.dot, self.left = (0.5, 0.5), 1.0
+        self.setCursor(Qt.CursorShape.BlankCursor)
+
+    def present(self, screen):
+        if not self.isVisible():
+            if screen is not None:
+                self.setScreen(screen)
+                self.setGeometry(screen.geometry())
+            self.show()
+            self.raise_()
+            self.activateWindow()
+
+    def set_dot(self, dot, left):
+        self.dot, self.left = dot, left
+        self.update()
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Escape:
+            self.hide()
+            self.on_cancel()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = self.rect()
+        p.fillRect(r, QColor(T.BG))
+        p.setPen(QColor(T.TEXT))
+        p.setFont(T.body_font(18, W.DemiBold))
+        p.drawText(QRectF(0, 28, r.width(), 30), Qt.AlignmentFlag.AlignCenter,
+                   "Follow the dot with your eyes. Keep your head still.")
+        p.setPen(QColor(T.MUTED))
+        p.setFont(T.body_font(13))
+        p.drawText(QRectF(0, 60, r.width(), 22), Qt.AlignmentFlag.AlignCenter,
+                   "A recording can't know where it goes next.  Esc cancels.")
+        bar = QRectF(r.width() * 0.3, r.height() - 36, r.width() * 0.4, 4)
+        p.fillRect(bar, QColor(T.SURFACE_3))
+        p.fillRect(QRectF(bar.left(), bar.top(), bar.width() * max(0.0, min(1.0, self.left)), 4), QColor(T.ACCENT))
+        x, y = self.dot[0] * r.width(), self.dot[1] * r.height()
+        p.setPen(Qt.PenStyle.NoPen)
+        glow = QColor(T.ACCENT)
+        glow.setAlpha(60)
+        p.setBrush(glow)
+        p.drawEllipse(QRectF(x - 30, y - 30, 60, 60))
+        p.setBrush(QColor(T.ACCENT))
+        p.drawEllipse(QRectF(x - 14, y - 14, 28, 28))
+        p.setBrush(QColor(T.BG))
+        p.drawEllipse(QRectF(x - 4, y - 4, 8, 8))
+        p.end()
+
+
 class CapturePage(Page):
     cancel = Signal()
     retry = Signal()
@@ -334,9 +393,11 @@ class CapturePage(Page):
         side_w.setLayout(side)
         side_w.setFixedWidth(330)
         self.setLayout(hbox(self.cam, 28, side_w, margins=(36, 8, 40, 34)))
+        self.gaze_dot = GazeDot(self.cancel.emit)
 
     def start(self, mode, user):
         self.mode = mode
+        self.gaze_dot.hide()
         self.eyebrow.set_color(T.ACCENT)
         self.cam.clear("Camera starting...")
         self.hint.setText("")
@@ -370,6 +431,14 @@ class CapturePage(Page):
             d.set_color(T.ACCENT if i < seen else T.SURFACE_3)
 
     def update_frame(self, qimg, out):
+        if out.get("phase") == "gaze" and out.get("dot"):
+            g = out.get("gaze") or {}
+            self.gaze_dot.present(self.window().screen() if self.window() else None)
+            self.gaze_dot.set_dot(out["dot"], g.get("remaining", 0.0) / max(g.get("window", 1.0), 0.1))
+            self.title.setText("Follow the dot")
+            self.hint.setText("")
+            return
+        self.gaze_dot.hide()
         band = out.get("box")
         self.cam.set_frame(qimg, band, T.ACCENT)
         if out.get("phase") == "compute":
@@ -414,6 +483,7 @@ class CapturePage(Page):
             self.ring.set(pr, f"{int(pr * 100)}%")
 
     def show_result(self, ok, title, detail):
+        self.gaze_dot.hide()
         self.title.setText(title)
         self.instr.setText(detail)
         self.hint.setText("")
@@ -817,6 +887,8 @@ class SettingsPage(Page):
         self.find_cams.clicked.connect(self._scan_cameras)
         self.liveness = Toggle()
         self.liveness.toggled.connect(lambda v: self._set("liveness_checks", v))
+        self.gaze = Toggle()
+        self.gaze.toggled.connect(lambda v: self._set("gaze_check", v))
         priv = self._section("PRIVACY & BEHAVIOUR", [
             (self._text("Privacy shield", "Cover the screen when someone looks over your shoulder."), self.shield),
             (self._text("Shoulder-surfing sensitivity", "How readily a second face counts as looking at your "
@@ -824,6 +896,9 @@ class SettingsPage(Page):
                                                         "turned slightly aside."), oseg),
             (self._text("Blink checks", "If Sentra hasn't seen you blink for a while, it asks you to. "
                                         "Makes it much harder to fool with a photo."), self.liveness),
+            (self._text("Eye-movement check", "When you confirm it's you, follow a moving dot for 6 seconds "
+                                              "after the blinks. Stops someone replaying a video of you."),
+             self.gaze),
             (self._text("Start with Windows", "Open Sentra when you sign in, ready to confirm it's you."), self.autostart),
             (self._text("Test mode", "Log what would happen instead of locking. Good for trying it out."), self.dry),
             (self._text("Camera", "Takes effect the next time guarding starts."),
@@ -873,6 +948,7 @@ class SettingsPage(Page):
         self.shield.setChecked(cfg.shield_enabled)
         self.dry.setChecked(cfg.dry_run)
         self.liveness.setChecked(cfg.liveness_checks)
+        self.gaze.setChecked(cfg.gaze_check)
         self.onl.button(int(cfg.onlooker_sensitivity)).setChecked(True)
         j = self.camera.findData(cfg.camera)
         if j < 0:
@@ -882,7 +958,7 @@ class SettingsPage(Page):
         self.autostart.blockSignals(True)
         self.autostart.setChecked(autostart_on)
         self.autostart.blockSignals(False)
-        for t in (self.shield, self.dry, self.autostart, self.liveness):
+        for t in (self.shield, self.dry, self.autostart, self.liveness, self.gaze):
             t.set_knob(1.0 if t.isChecked() else 0.0)
         self.cfg = cfg
 

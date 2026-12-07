@@ -7,8 +7,8 @@ import time
 import cv2
 import numpy as np
 
-from .detect import L_EYE, R_EYE, Landmarker, eye_aspect_ratio, eye_centers, periocular_crop
-from .liveness import BlinkChallenge, BlinkCounter
+from .detect import L_EYE, R_EYE, Landmarker, eye_aspect_ratio, eye_centers, gaze, periocular_crop
+from .liveness import BlinkChallenge, BlinkCounter, GazeChallenge
 
 R_EYE_RING = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246]
 L_EYE_RING = [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398]
@@ -26,8 +26,11 @@ SWITCH_S, MAX_GAP_S, MAX_JUMP_IOD = 6.0, 2.0, 0.6
 
 
 class Session:
-    def __init__(self, auth):
+    def __init__(self, auth, gaze_check=False):
+        """gaze_check: after the blinks, ask the eyes to follow a moving dot (needs a screen that
+        draws out["dot"]; the desktop app does, the web console doesn't yet)."""
         self.auth = auth
+        self.gaze_check = gaze_check
         self.lm = Landmarker(video=True)
         self.t0 = time.time()
         self.last_ts = -1
@@ -40,6 +43,7 @@ class Session:
         self.frames, self.last_cap, self.challenge, self.result = [], 0.0, None, None
         self.started = 0.0
         self.frames2, self.switch_t, self.anchor = [], None, None
+        self.gaze_ch, self.failed_step = None, None
 
     # ---------- commands ----------
     def start(self, mode, user, pin):
@@ -75,9 +79,13 @@ class Session:
             out["hint"] = "No face detected"
             if self.phase in ("switch", "capture2") and self.anchor and now - self.anchor[2] > MAX_GAP_S:
                 return self._lost(out, now)
+            if self.phase == "gaze":
+                out["dot"] = self.gaze_ch.position(now)
+                st = self.gaze_ch.update(None, now)
+                if st != "running":
+                    self._after_gaze(st, now)
             if self.challenge and self.phase == "capture" and self.challenge.status(now) != "running":
-                self.live = self.challenge.status(now) == "pass"
-                self.phase = "compute" if len(self.frames) >= 3 else "fail_frames"
+                self._after_blinks(self.challenge.status(now), now, out)
             return self._progress(out, now)
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
         ear = float(eye_aspect_ratio(pts))
@@ -120,12 +128,16 @@ class Session:
                 if good and len(self.frames) < VERIFY_FRAMES and now - self.last_cap > 0.15:
                     self.frames.append(crop); self.last_cap = now
                 if st != "running":
-                    self.live = st == "pass"
-                    self.phase = "compute" if len(self.frames) >= 3 else "fail_frames"
-                    if self.mode == "add_look" and self.live and len(self.frames) >= 3:
-                        self.phase, self.switch_t = "switch", now
+                    self._after_blinks(st, now, out)
                 if self.mode == "add_look":
                     self.anchor = ((r + l) / 2, iod, now)
+        elif self.phase == "gaze":
+            out["dot"] = self.gaze_ch.position(now)
+            st = self.gaze_ch.update(gaze(pts), now)
+            if self.mode == "add_look":
+                self.anchor = ((r + l) / 2, iod, now)
+            if st != "running":
+                self._after_gaze(st, now)
         elif self.phase == "switch":
             out["hint"] = "Now put your glasses on, or take them off"
             out["switch_remaining"] = max(0.0, SWITCH_S - (now - self.switch_t))
@@ -137,6 +149,29 @@ class Session:
             if len(self.frames2) >= ENROL_FRAMES:
                 self.phase = "compute"
         return self._progress(out, now)
+
+    def _after_blinks(self, status, now, out):
+        """The blink challenge is over: on a pass, the gaze challenge comes next (if enabled)."""
+        self.live = status == "pass"
+        if not self.live:
+            self.failed_step = "blink"
+        if self.live and self.gaze_check and len(self.frames) >= 3:
+            self.phase, self.gaze_ch = "gaze", GazeChallenge()
+            out["dot"] = self.gaze_ch.position(now)
+        else:
+            self._after_liveness(now)
+
+    def _after_gaze(self, status, now):
+        self.live = status == "pass"
+        if not self.live:
+            self.failed_step = "gaze"
+        self._after_liveness(now)
+
+    def _after_liveness(self, now):
+        """Blink (and gaze) checks are over: score the frames, or for 'add a look' go on to step 2."""
+        self.phase = "compute" if len(self.frames) >= 3 else "fail_frames"
+        if self.mode == "add_look" and self.live and len(self.frames) >= 3:
+            self.phase, self.switch_t = "switch", now
 
     def _same_person(self, r, l, iod, now):
         """The face seen now continues the one that was just verified: never lost for more than
@@ -168,6 +203,9 @@ class Session:
             out["challenge"] = {"required": c.required, "seen": c.counter.blinks,
                                 "remaining": max(0.0, c.window_s - (now - (c.t0 or now))), "window": c.window_s}
             out["progress"] = min(1.0, len(self.frames) / VERIFY_FRAMES)
+        if self.phase == "gaze" and self.gaze_ch is not None:
+            g = self.gaze_ch
+            out["gaze"] = {"remaining": max(0.0, g.seconds - (now - (g.t0 or now))), "window": g.seconds}
         if self.phase == "fail_frames":
             self.result = {"kind": self.mode, "ok": False, "user": self.user,
                            "reason": "Not enough clear frames - face the camera and try again"}
@@ -199,7 +237,8 @@ class Session:
                    "bits": r.get("bits"), "live": live}
             if self.challenge:
                 res.update(blinks=self.challenge.counter.blinks, required=self.challenge.required)
-        res.update(kind=mode, user=user, frames=len(frames))
+        res.update(kind=mode, user=user, frames=len(frames), failed_step=self.failed_step,
+                   gaze_score=None if self.gaze_ch is None else self.gaze_ch.score)
         self.result = res
         self.phase = "done"
         return res

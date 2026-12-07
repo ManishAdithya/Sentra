@@ -107,6 +107,11 @@ CameraSource thread ──newest frame + time──▶ Engine thread ──event
   - The code is a *similarity-preserving* projection. Someone holding the code and the key (PIN + salt) can test candidate eye embeddings against it, and the projection leaks approximate information about `e`.
   - The PIN is short. 100 000 PBKDF2 iterations slow down guessing but don't prevent it.
   - Protection relies on the code, salt and PIN not all being available to an attacker together. That's why the store is DPAPI-encrypted and why the PIN is never stored.
+- **Eye-movement check (`gaze_check`, on by default):** after the blink challenge, confirming it's you (to start guarding, add a look or revoke) shows a full-screen dot. It jumps between 5 random places over 6 s, and the eyes must follow it (gaze-to-dot correlation ≥ 0.5).
+  - Why: a video of the owner replayed on a phone blinks and passed the blink challenge in the pilot, but it can't follow a dot it has never seen.
+  - Pilot result (one person): following scored 0.70–0.87; a phone photo scored 0.09–0.12 and a phone video replay 0.11–0.24.
+  - The dot is drawn on the screen showing the app; with a separate webcam on another monitor the eyes still move, but less.
+  - Not yet used for the periodic blink checks while guarding.
 - **Extra looks (glasses on / off):** a profile can hold up to 2 more codes under the same key, and the best match counts.
   - Why: in the volunteer pilot, the owner enrolled without glasses scored about 0.62 with glasses on, below the 0.69 bar, so they were rejected every time.
   - Adding a look needs a full verification first: PIN, the blink challenge, and a match against the current looks.

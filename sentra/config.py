@@ -62,6 +62,8 @@ class Config:
     liveness_checks: bool = True     # ask for blinks when none have been seen for a long time
     liveness_window_s: float = 90.0  # owner seen this long without one natural blink -> blink challenge
     challenge_s: float = 8.0         # time allowed to do the requested blinks
+    gaze_check: bool = True          # when confirming it's you: follow a moving dot after the blinks
+                                     # (stops replayed videos, which blink but can't follow the dot)
 
     dry_run: bool = False            # log locks instead of locking (for tuning)
     trace: bool = False              # write the per-frame numbers to db/sentra_trace.csv (always on in dry run)
