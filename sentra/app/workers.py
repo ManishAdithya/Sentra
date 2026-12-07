@@ -29,13 +29,16 @@ class ModelLoader(QThread):
             self.failed.emit(f"{type(e).__name__}: {e}")
 
 
+LIVE_PHASES = ("capture", "gaze", "switch", "capture2")
+
+
 class CaptureWorker(QThread):
     """Runs the console's Session (enrol or verify-with-blink-challenge) against the webcam.
     frame(QImage, info) streams the view; done(result) ends it."""
     frame = Signal(object, dict)
     done = Signal(dict)
 
-    def __init__(self, auth, mode, user, pin, camera=0, timeout_s=45, gaze_check=True):
+    def __init__(self, auth, mode, user, pin, camera=0, timeout_s=60, gaze_check=True):
         super().__init__()
         self.auth, self.mode, self.user, self.pin = auth, mode, user, pin
         self.gaze_check = gaze_check
@@ -62,7 +65,9 @@ class CaptureWorker(QThread):
                 if not ok:
                     result = {"ok": False, "reason": "Camera not available. Is another app using it?"}
                     break
-                out = sess.process(bgr) if sess.phase == "capture" else {"phase": sess.phase}
+                # every live step reads frames: the blinks, the dot, and for "add a look" the
+                # glasses change and the new capture
+                out = sess.process(bgr) if sess.phase in LIVE_PHASES else {"phase": sess.phase}
                 self.frame.emit(widgets.bgr_to_qimage(bgr), out)
                 if sess.phase == "compute":
                     self.frame.emit(widgets.bgr_to_qimage(bgr), {**out, "phase": "compute"})

@@ -1,7 +1,7 @@
 """Main window and controller: navigation, onboarding, arming, guarding, tray and shield."""
 import time
 
-from PySide6.QtCore import QPoint, QPropertyAnimation, QRect, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPropertyAnimation, QRect, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QMenu, QStackedWidget, QSystemTrayIcon,
                                QVBoxLayout, QWidget)
@@ -9,11 +9,16 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QMenu, QStack
 from .. import autostart, paths, winapi
 from ..config import Config
 from . import theme as T
-from .pages import (ActivityPage, CapturePage, ExistingPage, HomePage, PinPage, ProfilePage, SettingsPage,
-                    SplashPage, WelcomePage, button, hbox, vbox)
+from .pages import (ActivityPage, CapturePage, ExistingPage, HomePage, PinPage, ProfilePage, QuestionPage,
+                    SettingsPage, SplashPage, WelcomePage, button, hbox, vbox)
 from .motion import Backdrop, Curtain, NavIndicator
 from .widgets import Dot, label, svg_pixmap
 from .workers import CaptureWorker, EngineBridge, ModelLoader
+
+APPROVAL_S = 300          # an approval to add a new profile lasts this long
+PIN_EYEBROW = {"verify": "START GUARDING", "add_look": "ADD A LOOK", "approve": "APPROVE NEW PROFILE",
+               "revoke": "DELETE PROFILE"}
+BACK_PAGE = {"enrol": "profile", "add_look": "settings", "approve": "welcome", "revoke": "settings"}
 
 W = QFont.Weight
 
@@ -65,6 +70,7 @@ class Sidebar(QFrame):
             b.setFont(T.body_font(15, W.DemiBold))
             self.group.addButton(b)
             self.btns[key] = b
+            b.installEventFilter(self)                          # keep the highlight on the checked item
             nav.addWidget(b)
         self.dot = Dot(T.IDLE, 10)
         self.status = label("Not guarding", T.body_font(13, W.DemiBold))
@@ -89,6 +95,15 @@ class Sidebar(QFrame):
         for k, b in self.btns.items():
             if b.isChecked():
                 QTimer.singleShot(0, lambda k=k: self.select(k, animate=False))
+
+    def eventFilter(self, obj, e):
+        """The buttons get their final places only once the layout settles (after the window is
+        shown or resized). Whenever the checked one moves, put the highlight back on it; otherwise
+        it could stay where an early, provisional layout put it (e.g. on Settings while Guard shows)."""
+        if e.type() in (QEvent.Type.Move, QEvent.Type.Resize) and obj.isChecked() and obj.width() > 0:
+            self.indicator.move_to(obj.geometry(), animate=False)
+            self.indicator.lower()
+        return False
 
     def set_status(self, state, user):
         self.dot.set_color(T.STATE_COLORS.get(state, T.IDLE))
@@ -313,6 +328,11 @@ class MainWindow(QWidget):
         self.restarts = []                            # monotonic times of watchdog restarts
         self.scorer = None
         self.hidden_note_shown = False
+        self.pin_purpose, self.pin_user = "verify", None
+        self.question = None                          # what the yes / no page is asking
+        self.approved_at = None                       # monotonic time an enrolled person OK'd a new profile
+        self.glasses_pin = None                       # held only between enrolment and the glasses question
+        self.look_from = "settings"
 
         root = self.root = Backdrop(self)
         root.setGeometry(self.rect())
@@ -326,6 +346,7 @@ class MainWindow(QWidget):
             "splash": SplashPage(), "welcome": WelcomePage(), "profile": ProfilePage(),
             "existing": ExistingPage(), "pin": PinPage(), "capture": CapturePage(),
             "home": HomePage(), "activity": ActivityPage(), "settings": SettingsPage(),
+            "question": QuestionPage(),
         }
         for page in self.p.values():
             self.stack.addWidget(page)
@@ -346,13 +367,13 @@ class MainWindow(QWidget):
         p = self.p
         for key, b in self.sidebar.btns.items():
             b.clicked.connect(lambda _=False, k=key: self.goto(k))
-        p["welcome"].setup.connect(lambda: self.goto("profile"))
+        p["welcome"].setup.connect(self._new_profile)
         p["welcome"].existing.connect(self._choose_existing)
         p["profile"].back.connect(lambda: self.goto("welcome"))
         p["profile"].proceed.connect(self._enrol)
         p["existing"].back.connect(lambda: self.goto("welcome"))
-        p["existing"].chosen.connect(self._use_profile)
-        p["pin"].back.connect(lambda: self.goto("home"))
+        p["existing"].chosen.connect(self._existing_chosen)
+        p["pin"].back.connect(self._pin_back)
         p["pin"].submitted.connect(self._arm_with_pin)
         p["capture"].cancel.connect(self._cancel_capture)
         p["capture"].retry.connect(self._retry_capture)
@@ -363,6 +384,9 @@ class MainWindow(QWidget):
         p["home"].present.connect(self._set_presenting)
         p["settings"].switch_profile.connect(self._switch_profile)
         p["settings"].add_look.connect(self._add_look)
+        p["settings"].delete_profile.connect(self._delete_profile)
+        p["question"].yes.connect(lambda: self._answer(True))
+        p["question"].no.connect(lambda: self._answer(False))
         p["settings"].changed.connect(self._settings_changed)
 
     def goto(self, key):
@@ -408,9 +432,30 @@ class MainWindow(QWidget):
         db = self.auth.store.db
         return sorted(((u, r.get("enrolled", "")[:10]) for u, r in db.items()), key=lambda x: x[1], reverse=True)
 
-    def _choose_existing(self):
+    def _choose_existing(self, approve=False):
+        self.approving = approve
+        self.p["existing"].set_mode(approve)
         self.p["existing"].set_users(self._users())
         self.goto("existing")
+
+    def _new_profile(self):
+        """Only the first profile can be made freely. After that an enrolled person must confirm
+        (PIN + eyes + liveness) before anyone new is added, so a passer-by can't enrol themselves."""
+        self.approved_at = None
+        if self.auth.store.db:
+            self._choose_existing(approve=True)
+        else:
+            self.goto("profile")
+
+    def _existing_chosen(self, user):
+        if getattr(self, "approving", False):
+            self._ask_pin("approve", user, "APPROVE NEW PROFILE")
+        else:
+            self._use_profile(user)
+
+    def _approved(self):
+        return not self.auth.store.db or (
+            self.approved_at is not None and time.monotonic() - self.approved_at < APPROVAL_S)
 
     def _use_profile(self, user):
         self.cfg.user = user
@@ -428,6 +473,10 @@ class MainWindow(QWidget):
 
     # ---------------- enrolment
     def _enrol(self, name, pin):
+        if not self._approved():
+            self.p["profile"].show_error("An enrolled person must approve a new profile first. "
+                                         "Go back and choose 'Set up Sentra' again.")
+            return
         if self.auth.exists(name):
             self.p["profile"].show_error(f"'{name}' is already enrolled here. Pick another name, "
                                          "or go back and choose 'I'm already enrolled'.")
@@ -439,31 +488,68 @@ class MainWindow(QWidget):
         if self.engine:
             self._stop_guard()
             return
-        self.pin_purpose = "verify"
-        self.p["pin"].prepare(self.cfg.user)
+        self._ask_pin("verify", self.cfg.user)
+
+    def _ask_pin(self, purpose, user, eyebrow=None):
+        self.pin_purpose, self.pin_user = purpose, user
+        self.p["pin"].prepare(user, eyebrow=eyebrow or PIN_EYEBROW.get(purpose, "START GUARDING"))
         self.goto("pin")
+
+    def _pin_back(self):
+        self.goto(self._back_from(self.pin_purpose))
 
     def _add_look(self):
         """Second enrolled look (glasses on / off). Needs the camera, so guarding stops first;
         the owner then proves who they are (PIN + blinks + match) before the new look is taken."""
         if self.engine:
             self._stop_guard()
-        self.pin_purpose = "add_look"
-        self.p["pin"].prepare(self.cfg.user, eyebrow="ADD A LOOK")
-        self.goto("pin")
+        self.look_from = "settings"
+        self._ask_pin("add_look", self.cfg.user)
+
+    def _delete_profile(self):
+        self._ask("delete", "DELETE PROFILE", f"Delete {self.cfg.user}'s profile?",
+                  "Sentra removes the eye template and every look for this profile. Guarding stops. "
+                  "You'll confirm it's you first with your PIN and your eyes. This can't be undone.",
+                  yes="Delete profile", no="Keep it", danger=True)
 
     def _arm_with_pin(self, pin):
-        wait = self.auth.store.wait_s(self.cfg.user)
+        user = self.pin_user or self.cfg.user
+        wait = self.auth.store.wait_s(user)
         if wait > 0:
             self.p["pin"].fail(f"Too many tries. Wait {wait} s before trying again.")
             return
-        self._capture(getattr(self, "pin_purpose", "verify"), self.cfg.user, pin)
+        self._capture(self.pin_purpose, user, pin)
+
+    # ---------------- yes / no questions
+    def _ask(self, kind, eyebrow, title, sub, **kw):
+        self.question = kind
+        self.p["question"].ask(eyebrow, title, sub, **kw)
+        self.goto("question")
+
+    def _answer(self, yes):
+        kind, self.question = self.question, None
+        if kind == "glasses":
+            user, pin = self.cfg.user, self.glasses_pin
+            self.glasses_pin = None
+            if yes and pin:
+                self.look_from = "home"
+                self._capture("add_look", user, pin)
+            else:
+                self._enter_home()
+        elif kind == "delete":
+            if yes:
+                if self.engine:
+                    self._stop_guard()
+                self._ask_pin("revoke", self.cfg.user)
+            else:
+                self.goto("settings")
 
     def _capture(self, mode, user, pin):
         self.pending = (mode, user, pin)
         self.p["capture"].start(mode, user)
         self.goto("capture")
-        self.worker = CaptureWorker(self.auth, mode, user, pin, camera=self.cfg.camera,
+        session_mode = "verify" if mode == "approve" else mode     # approving is a plain check of that person
+        self.worker = CaptureWorker(self.auth, session_mode, user, pin, camera=self.cfg.camera,
                                     gaze_check=self.cfg.gaze_check)
         self.worker.frame.connect(self.p["capture"].update_frame)
         self.worker.done.connect(self._capture_done)
@@ -474,16 +560,19 @@ class MainWindow(QWidget):
             self.worker.cancel()
             return                                    # _capture_done will navigate
         mode = self.pending[0] if getattr(self, "pending", None) else "verify"
-        self.goto({"enrol": "profile", "add_look": "settings"}.get(mode, "home"))
+        self.goto(self._back_from(mode))
+
+    def _back_from(self, mode):
+        if mode == "add_look":
+            return self.look_from                     # settings, or home when straight after enrolment
+        return BACK_PAGE.get(mode, "home")
 
     def _retry_capture(self):
         mode, user, pin = self.pending
-        if mode in ("verify", "add_look"):
-            self.pin_purpose = mode
-            self.p["pin"].prepare(user, eyebrow="ADD A LOOK" if mode == "add_look" else "START GUARDING")
-            self.goto("pin")
-        else:
+        if mode == "enrol":
             self._capture(mode, user, pin)
+        else:
+            self._ask_pin(mode, user)
 
     def _capture_done(self, res):
         mode, user, pin = self.pending
@@ -491,29 +580,49 @@ class MainWindow(QWidget):
         cap = self.p["capture"]
         reason = res.get("reason", "")
         if reason == "Cancelled":
-            self.goto({"enrol": "profile", "add_look": "settings"}.get(mode, "home"))
+            self.goto(self._back_from(mode))
             return
         if mode == "add_look" and res.get("ok"):
             cap.show_result(True, "Look added", f"Sentra now knows you {1 + res.get('looks', 1)} ways. "
-                            "Start guarding again from Home.")
-            QTimer.singleShot(1800, lambda: self.goto("settings"))
+                            "Start guarding from Home.")
+            QTimer.singleShot(1800, lambda: self.goto(self._back_from("add_look")))
             return
         if mode == "enrol":
             if res.get("ok"):
                 self.cfg.user = user
                 self.cfg.save()
-                cap.show_result(True, f"Welcome, {user}", "Your profile is ready. Next: start guarding. "
-                                "You'll confirm it's you with your PIN and a blink.")
-                QTimer.singleShot(1600, self._enter_home)
+                self.approved_at = None               # one approval, one new profile
+                self.glasses_pin = pin
+                cap.show_result(True, f"Welcome, {user}", "Your profile is ready. One quick question next.")
+                QTimer.singleShot(1400, lambda: self._ask(
+                    "glasses", "ONE MORE THING", "Do you sometimes wear glasses?",
+                    "Glasses change how your eyes look to the camera. If you wear them only some of the "
+                    "time, Sentra can learn you both ways now: you'll confirm it's you, then put them on "
+                    "or take them off. Takes about 30 seconds.",
+                    yes="Yes, add that look", no="No, I don't"))
             else:
                 cap.show_result(False, "Couldn't capture", reason)
+            return
+        if mode == "approve" and res.get("ok"):
+            self.approved_at = time.monotonic()
+            cap.show_result(True, f"Approved by {user}", "Now set up the new profile.")
+            QTimer.singleShot(1200, lambda: self.goto("profile"))
+            return
+        if mode == "revoke" and res.get("ok"):
+            self._stop_guard()
+            if self.cfg.user == user:
+                self.cfg.user = ""
+                self.cfg.save()
+            cap.show_result(True, "Profile deleted", f"{user}'s eye template and looks are gone from this PC.")
+            self.p["welcome"].set_has_users(bool(self.auth.store.db))
+            QTimer.singleShot(1800, lambda: self.goto("welcome"))
             return
         score = res.get("score")
         if mode == "add_look" and not res.get("ok") and reason not in (
                 "too many attempts", "liveness failed", "biometric mismatch"):
             cap.show_result(False, "Couldn't add the look", reason)
             return
-        if res.get("ok"):
+        if res.get("ok") and mode == "verify":
             cap.show_result(True, "It's you", f"Match {score:.2f}. Guarding starts now.")
             self._begin_guard(user, pin, score)
             QTimer.singleShot(1100, self._enter_home)

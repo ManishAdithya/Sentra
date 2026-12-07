@@ -205,9 +205,10 @@ class PinField(QWidget):
     submitted = Signal(str)
     changed = Signal(str)
 
-    def __init__(self, max_len=12):
+    def __init__(self, max_len=12, min_slots=6):
         super().__init__()
         self.text, self.max_len, self.error = "", max_len, False
+        self.min_slots = min_slots                            # empty slots shown: the minimum PIN length
         self._shake = 0.0
         self.typed = []                                       # when each dot appeared, for the pop
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -283,7 +284,7 @@ class PinField(QWidget):
         p.setBrush(QColor(T.SURFACE_2))
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
         n = len(self.text)
-        slots = max(4, n)
+        slots = max(self.min_slots, n)
         gap, dot = 30, 14
         total = (slots - 1) * gap
         x0, cy = r.center().x() - total / 2, r.center().y()

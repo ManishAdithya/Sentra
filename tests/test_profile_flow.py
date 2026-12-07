@@ -1,0 +1,121 @@
+"""App flows around profiles: approval before a new profile, the glasses question after enrolment,
+and deleting a profile. Drives the real window offscreen; no camera, no models."""
+import os
+import sys
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+
+
+class FakeStore:
+    def __init__(self, users):
+        self.db = {u: {"enrolled": "2026-12-01 10:00:00"} for u in users}
+
+    def wait_s(self, user):
+        return 0
+
+    def log(self, **kw):
+        pass
+
+
+class FakeAuth:
+    def __init__(self, users):
+        self.store = FakeStore(users)
+
+    def exists(self, u):
+        return u in self.store.db
+
+
+@pytest.fixture
+def win(monkeypatch):
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from sentra.app import window as wmod
+    from sentra.config import Config
+    monkeypatch.setattr(wmod.ModelLoader, "start", lambda self: None)
+    monkeypatch.setattr(Config, "save", lambda self: None)              # never touch the real config
+    w = wmod.MainWindow(dry_run=True)
+    w.tray.hide()
+    w.captures = []
+    monkeypatch.setattr(w, "_capture", lambda mode, user, pin: (w.captures.append((mode, user, pin)),
+                                                                setattr(w, "pending", (mode, user, pin))))
+    monkeypatch.setattr(wmod.QTimer, "singleShot", staticmethod(lambda ms, fn: fn()))
+    yield w
+    w.p["capture"].gaze_dot.close()
+    w.close()
+    app.processEvents()
+
+
+def page(w):
+    return next(k for k, v in w.p.items() if v is w.stack.currentWidget())
+
+
+def test_first_profile_needs_no_approval(win):
+    win.auth = FakeAuth([])
+    win._new_profile()
+    assert page(win) == "profile"
+    win._enrol("ana", "482915")
+    assert win.captures == [("enrol", "ana", "482915")]
+
+
+def test_new_profile_needs_an_enrolled_person_to_approve(win):
+    win.auth = FakeAuth(["ana"])
+    win._new_profile()
+    assert page(win) == "existing"
+    win._enrol("eve", "482915")                                        # skipping the approval
+    assert win.captures == []
+    win._existing_chosen("ana")
+    assert page(win) == "pin" and win.pin_purpose == "approve"
+    win._arm_with_pin("111111")
+    assert win.captures == [("approve", "ana", "111111")]
+    win._capture_done({"ok": False, "reason": "biometric mismatch", "score": 0.5})
+    win._enrol("eve", "482915")                                        # a failed approval doesn't count
+    assert len(win.captures) == 1
+    win._capture_done({"ok": True, "reason": "ok", "score": 0.9})
+    assert page(win) == "profile"
+    win._enrol("eve", "482915")
+    assert win.captures[-1] == ("enrol", "eve", "482915")
+    win.auth.store.db["eve"] = {}
+    win._capture_done({"ok": True, "reason": "Template v1 issued"})
+    assert win.approved_at is None                                     # one approval, one profile
+
+
+def test_glasses_question_after_enrolment(win):
+    win.auth = FakeAuth([])
+    win._new_profile()
+    win._enrol("ana", "482915")
+    win._capture_done({"ok": True, "reason": "Template v1 issued"})
+    assert page(win) == "question" and win.question == "glasses"
+    win._answer(True)
+    assert win.captures[-1] == ("add_look", "ana", "482915") and win.glasses_pin is None
+    win._capture_done({"ok": True, "looks": 1})
+    assert page(win) == "home"
+
+
+def test_no_glasses_goes_home(win):
+    win.auth = FakeAuth([])
+    win._enrol("ana", "482915")
+    win._capture_done({"ok": True, "reason": "Template v1 issued"})
+    win._answer(False)
+    assert page(win) == "home" and win.captures == [("enrol", "ana", "482915")]
+
+
+def test_delete_profile_needs_the_owner(win):
+    win.auth = FakeAuth(["ana"])
+    win.cfg.user = "ana"
+    win._delete_profile()
+    assert page(win) == "question"
+    win._answer(False)
+    assert page(win) == "settings" and win.captures == []
+    win._delete_profile()
+    win._answer(True)
+    assert page(win) == "pin" and win.pin_purpose == "revoke"
+    win._arm_with_pin("482915")
+    assert win.captures == [("revoke", "ana", "482915")]
+    win._capture_done({"ok": False, "reason": "biometric mismatch", "score": 0.5})
+    assert win.cfg.user == "ana"
+    win.auth.store.db.pop("ana")                                       # what auth.revoke does on success
+    win._capture_done({"ok": True, "reason": "ok", "score": 0.9})
+    assert win.cfg.user == "" and page(win) == "welcome"

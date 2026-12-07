@@ -241,11 +241,21 @@ class ExistingPage(Page):
         self.list.setSpacing(8)
         back = button("Back", "Secondary", 110)
         back.clicked.connect(self.back)
-        self.setLayout(vbox(None, Eyebrow("Welcome back"),
-                            Title("Who's using this PC?", 40),
-                            label("Pick your profile. You'll confirm it with your PIN and a blink.",
-                                  T.body_font(15), "Muted"), 18, self.list, 18, hbox(back, None), None,
+        self.eyebrow = Eyebrow("Welcome back")
+        self.title = Title("Who's using this PC?", 40)
+        self.sub = label("", T.body_font(15), "Muted", wrap=True)
+        self.sub.setMaximumWidth(620)
+        self.setLayout(vbox(None, self.eyebrow, self.title, self.sub, 18, self.list, 18, hbox(back, None), None,
                             spacing=10, margins=(64, 0, 64, 30)))
+        self.set_mode(False)
+
+    def set_mode(self, approve):
+        """approve=True: someone wants to add a new profile, and an enrolled person must OK it."""
+        self.eyebrow.setText("New profile" if approve else "Welcome back")
+        self.title.setText("Who's approving this?" if approve else "Who's using this PC?")
+        self.sub.setText("Sentra already has a profile on this PC. Before someone new is added, one of the "
+                         "people below must confirm it's them with their PIN and their eyes."
+                         if approve else "Pick your profile. You'll confirm it with your PIN and a blink.")
 
     def set_users(self, users):
         while self.list.count():
@@ -299,6 +309,42 @@ class PinPage(Page):
         self.pin.clear()
         self.pin.fail()
         self.pin.setFocus()
+
+
+# =================================================================== yes / no question
+class QuestionPage(Page):
+    """A single question with two answers (e.g. 'Do you wear glasses?', 'Delete this profile?')."""
+    yes = Signal()
+    no = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.eyebrow = Eyebrow("")
+        self.title = Title("", 44)
+        self.title.setWordWrap(True)
+        self.sub = label("", T.body_font(16), "Muted", wrap=True)
+        self.sub.setMaximumWidth(620)
+        self.no_btn = button("No", "Secondary")
+        self.no_btn.setMinimumWidth(160)
+        self.no_btn.clicked.connect(self.no)
+        self.yes_btn = button("Yes")
+        self.yes_btn.setMinimumWidth(200)
+        self.yes_btn.clicked.connect(self.yes)
+        logo = label("")
+        logo.setPixmap(svg_pixmap("logo.svg", 72))
+        self.setLayout(vbox(None, logo, 18, self.eyebrow, self.title, self.sub, 26,
+                            hbox(self.no_btn, self.yes_btn, None), None, spacing=10, margins=(64, 0, 64, 30)))
+
+    def ask(self, eyebrow, title, sub, yes="Yes", no="No", danger=False):
+        self.eyebrow.setText(eyebrow)
+        self.eyebrow.set_color(T.DANGER if danger else T.ACCENT)
+        self.title.setText(title)
+        self.sub.setText(sub)
+        self.yes_btn.setText(yes)
+        self.no_btn.setText(no)
+        self.yes_btn.setObjectName("Danger" if danger else "Primary")
+        self.yes_btn.style().unpolish(self.yes_btn)
+        self.yes_btn.style().polish(self.yes_btn)
 
 
 # =================================================================== camera capture
@@ -418,7 +464,8 @@ class CapturePage(Page):
             self._dots(False)
             self.timebar.hide()
         else:
-            self.eyebrow.setText("STEP 1 OF 2 · LIVENESS CHECK" if mode == "add_look" else "LIVENESS CHECK")
+            self.eyebrow.setText({"add_look": "STEP 1 OF 2 · LIVENESS CHECK", "approve": "APPROVE NEW PROFILE",
+                                  "revoke": "DELETE PROFILE"}.get(mode, "LIVENESS CHECK"))
             self.title.setText("Blink when asked")
             self.instr.setText("A photo can't blink. Blink exactly the number of times shown, at a "
                                "normal pace.")
@@ -817,6 +864,7 @@ class SettingsPage(Page):
     changed = Signal()
     switch_profile = Signal()
     add_look = Signal()
+    delete_profile = Signal()
 
     def __init__(self):
         super().__init__()
@@ -828,10 +876,15 @@ class SettingsPage(Page):
         self.look_btn = button("Add a look", "Secondary")
         self.look_btn.clicked.connect(self.add_look)
         self.look_sub = label("", T.body_font(13), "Muted", wrap=True)
+        self.delete_btn = button("Delete profile", "Danger")
+        self.delete_btn.clicked.connect(self.delete_profile)
         prof = self._section("PROFILE", [
             (vbox(self.profile, self.profile_sub, spacing=2), sw),
             (vbox(label("Glasses on and off", T.body_font(15, W.DemiBold)), self.look_sub, spacing=2),
              self.look_btn),
+            (self._text("Delete this profile", "Removes your eye template and every look from this PC. "
+                                               "You confirm it's you first, with your PIN and your eyes."),
+             self.delete_btn),
         ])
 
         self.away = QSlider(Qt.Orientation.Horizontal)
