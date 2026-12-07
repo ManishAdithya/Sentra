@@ -196,6 +196,39 @@ class Shield:
             self.on_click()
 
 
+class GuardGaze:
+    """The dot challenge while guarding (a face came back, or a new face). The engine sends the
+    targets; this shows them full screen on the same schedule (get-ready first, then one spot per
+    1.2 s) while the engine measures the eyes."""
+
+    def __init__(self):
+        from .pages import GazeDot
+        self.view = GazeDot(lambda: None)                      # Esc only hides it; the check then fails
+        self.timer = QTimer(interval=30, timeout=self._tick)
+        self.targets, self.start, self.lead, self.seconds = [], 0.0, 0.0, 6.0
+
+    def begin(self, payload):
+        self.targets, self.lead, self.seconds = payload["targets"], payload["lead"], payload["seconds"]
+        self.start = time.monotonic()
+        self.view.heading = ("Welcome back. Follow the dot with your eyes." if payload.get("reason") == "returned"
+                             else "Someone new? Follow the dot with your eyes.")
+        self.view.present(QGuiApplication.primaryScreen())
+        self.timer.start()
+        self._tick()
+
+    def stop(self):
+        self.timer.stop()
+        self.view.hide()
+
+    def _tick(self):
+        el = time.monotonic() - self.start - self.lead
+        if el > self.seconds + 1.0 or not self.targets:
+            self.stop()
+            return
+        k = min(max(int(el / (self.seconds / len(self.targets))), 0), len(self.targets) - 1)
+        self.view.set_dot(tuple(self.targets[k]), 1.0 - max(el, 0.0) / self.seconds, ready=el < 0)
+
+
 class ChallengePrompt(QWidget):
     """Small always-on-top card: "Blink twice now", with the time left."""
 
@@ -299,6 +332,7 @@ class MainWindow(QWidget):
         self._wire()
         self.shield = Shield(self._snooze_shield)
         self.challenge = ChallengePrompt()
+        self.guard_gaze = GuardGaze()
         self._make_tray()
         self.preview_timer = QTimer(self, interval=100, timeout=self._tick)
         self.goto("splash")
@@ -531,6 +565,7 @@ class MainWindow(QWidget):
         self.scorer = None
         self.shield.dismiss()
         self.challenge.stop()
+        self.guard_gaze.stop()
         self.present_until = None
         self.p["home"].set_presenting(None)
         self.p["settings"].guarding = False
@@ -616,6 +651,7 @@ class MainWindow(QWidget):
             self._set_state(payload["state"], payload["score"])
             if payload["state"] != "challenge":
                 self.challenge.stop()
+                self.guard_gaze.stop()
             if payload["state"] in ("lock_failed",) and not (self.shield.shown and self.shield.mode == "cover"):
                 self.shield.present("cover")
             elif payload["state"] not in ("lock_failed", "locking") and self.shield.mode == "cover" and self.shield.shown:
@@ -634,8 +670,12 @@ class MainWindow(QWidget):
                                   QSystemTrayIcon.MessageIcon.Critical, 6000)
         elif kind == "challenge":
             self.challenge.start(payload["blinks"], payload["seconds"])
+        elif kind == "gaze_challenge":
+            self.challenge.stop()
+            self.guard_gaze.begin(payload)
         elif kind == "challenge_done":
             self.challenge.stop()
+            self.guard_gaze.stop()
         elif kind == "fault":
             self._watchdog()
         elif kind == "notice":

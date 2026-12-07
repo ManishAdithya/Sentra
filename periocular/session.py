@@ -23,6 +23,7 @@ ENROL_FRAMES, VERIFY_FRAMES, MIN_IOD, CHALLENGE_S = 20, 10, 55, 5.0
 # look is captured. Between the two the face must never be lost for long or jump: a different person
 # can't take the seat and enrol their own eyes.
 SWITCH_S, MAX_GAP_S, MAX_JUMP_IOD = 6.0, 2.0, 0.6
+GAZE_LEAD_S = 1.5                     # "get ready": the first dot shows this long before measuring
 
 
 class Session:
@@ -156,7 +157,8 @@ class Session:
         if not self.live:
             self.failed_step = "blink"
         if self.live and self.gaze_check and len(self.frames) >= 3:
-            self.phase, self.gaze_ch = "gaze", GazeChallenge()
+            self.phase, self.gaze_ch = "gaze", GazeChallenge(lead=GAZE_LEAD_S)
+            self.gaze_ch.start(now)
             out["dot"] = self.gaze_ch.position(now)
         else:
             self._after_liveness(now)
@@ -205,7 +207,8 @@ class Session:
             out["progress"] = min(1.0, len(self.frames) / VERIFY_FRAMES)
         if self.phase == "gaze" and self.gaze_ch is not None:
             g = self.gaze_ch
-            out["gaze"] = {"remaining": max(0.0, g.seconds - (now - (g.t0 or now))), "window": g.seconds}
+            out["gaze"] = {"remaining": max(0.0, g.seconds - max(0.0, now - (g.t0 or now))), "window": g.seconds,
+                           "ready": g.ready(now)}
         if self.phase == "fail_frames":
             self.result = {"kind": self.mode, "ok": False, "user": self.user,
                            "reason": "Not enough clear frames - face the camera and try again"}

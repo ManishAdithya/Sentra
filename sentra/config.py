@@ -63,7 +63,10 @@ class Config:
     liveness_window_s: float = 90.0  # owner seen this long without one natural blink -> blink challenge
     challenge_s: float = 8.0         # time allowed to do the requested blinks
     gaze_check: bool = True          # when confirming it's you: follow a moving dot after the blinks
-                                     # (stops replayed videos, which blink but can't follow the dot)
+                                     # (stops replayed videos, which blink but can't follow the dot);
+                                     # while guarding: also when a face comes back or a new face appears
+    return_check_s: float = 5.0      # seat empty at least this long, then a face -> dot challenge
+    gaze_challenge_s: float = 12.0   # time allowed for the dot challenge while guarding (incl. get-ready)
 
     dry_run: bool = False            # log locks instead of locking (for tuning)
     trace: bool = False              # write the per-frame numbers to db/sentra_trace.csv (always on in dry run)

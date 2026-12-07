@@ -111,7 +111,12 @@ CameraSource thread ──newest frame + time──▶ Engine thread ──event
   - Why: a video of the owner replayed on a phone blinks and passed the blink challenge in the pilot, but it can't follow a dot it has never seen.
   - Pilot result (one person): following scored 0.70–0.87; a phone photo scored 0.09–0.12 and a phone video replay 0.11–0.24.
   - The dot is drawn on the screen showing the app; with a separate webcam on another monitor the eyes still move, but less.
-  - Not yet used for the periodic blink checks while guarding.
+  - **While guarding:** the dot also appears when a face comes back after the seat was empty for at least 5 s (`return_check_s`), or when a different tracked face appears. The first face just after arming or unlocking is exempt.
+    - It closes this attack: the owner leaves, and someone holds up a phone replaying a video of them, then uses the laptop from behind it. The video matches and blinks, but can't follow the dot, so Windows locks within `gaze_challenge_s` (12 s, including 1.5 s to get ready).
+    - Blinks don't pass a dot challenge.
+    - Glancing away or looking down at a phone (seat still occupied) doesn't trigger it.
+    - The periodic no-blink check (every 90 s without a natural blink) still asks for blinks only.
+    - Remaining gap: a replay slid in front of the camera without the face ever being lost, and staying the same tracked face. The planned passive check (does the gaze follow the mouse and typing?) targets that.
 - **Extra looks (glasses on / off):** a profile can hold up to 2 more codes under the same key, and the best match counts.
   - Why: in the volunteer pilot, the owner enrolled without glasses scored about 0.62 with glasses on, below the 0.69 bar, so they were rejected every time.
   - Adding a look needs a full verification first: PIN, the blink challenge, and a match against the current looks.

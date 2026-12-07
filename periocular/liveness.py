@@ -88,9 +88,10 @@ class GazeChallenge:
     the screen (secure random, so a recording can't anticipate them) and the eyes must follow.
     position(t) says where to draw the dot; update() records the measured gaze."""
 
-    def __init__(self, seconds=6.0, n_targets=5, threshold=0.5, rng=None):
+    def __init__(self, seconds=6.0, n_targets=5, threshold=0.5, rng=None, lead=0.0):
+        """lead: seconds the first dot is shown ("get ready") before measuring starts."""
         rng = rng or random.SystemRandom()
-        self.seconds, self.threshold = seconds, threshold
+        self.seconds, self.threshold, self.lead = seconds, threshold, lead
         self.targets = []
         while len(self.targets) < n_targets:
             p = (rng.uniform(0.12, 0.88), rng.uniform(0.15, 0.85))
@@ -100,14 +101,26 @@ class GazeChallenge:
         self.gz, self.stim = [], []
         self.score = None
 
+    def start(self, t):
+        """Show the first dot now; measuring starts `lead` seconds later."""
+        self.t0 = t + self.lead
+
+    def ready(self, t):
+        """True during the get-ready lead-in."""
+        return self.t0 is not None and t < self.t0
+
     def position(self, t):
         if self.t0 is None:
-            self.t0 = t
+            self.start(t)
         k = int((t - self.t0) / (self.seconds / len(self.targets)))
         return self.targets[min(max(k, 0), len(self.targets) - 1)]
 
     def update(self, gaze_xy, t):
         """gaze_xy: (horizontal, vertical) from detect.gaze, or None when the eyes weren't found."""
+        if self.t0 is None:
+            self.start(t)
+        if t < self.t0:                                    # still getting ready
+            return "running"
         self.stim.append(self.position(t))
         self.gz.append(gaze_xy if gaze_xy is not None else (np.nan, np.nan))
         return self.status(t)

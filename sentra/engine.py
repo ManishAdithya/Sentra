@@ -26,6 +26,7 @@ import cv2
 import numpy as np
 
 from periocular.detect import eye_aspect_ratio, eye_centers, gaze, periocular_crop
+from periocular.liveness import GazeChallenge
 
 from . import camera as camlib
 from . import quality, winapi
@@ -81,6 +82,7 @@ class Engine:
         self.closed_since = None
         self.blinks = 0                       # blinks counted since the current challenge began
         self.challenge_need = 0
+        self.gaze_ch = None                   # running dot challenge (a face came back / a new face)
         self.owner_poses = deque(maxlen=200)  # head poses on confirmed-owner frames
         self.owner_gazes = deque(maxlen=200)  # where the owner's eyes point on confirmed frames
         self.gaze = None                      # (horizontal, vertical) gaze of the primary face
@@ -167,6 +169,7 @@ class Engine:
         self.open_ear, self.closed_since = [], None
         self.seat_recent.clear()
         self.track_id = None
+        self.gaze_ch = None
 
     # ---------- loop ----------
     def _run(self):
@@ -285,6 +288,8 @@ class Engine:
                 self._request_lock(act.reason, tick)
             elif act.kind == "challenge":
                 self._start_challenge()
+            elif act.kind == "gaze_challenge":
+                self._start_gaze_challenge(ob.t, act.reason)
             else:
                 self.on_event(act.kind, act.reason)
         self._emit_state()
@@ -330,6 +335,7 @@ class Engine:
             self.scorer.reset()
             self.eyes = None
             self.gaze = None
+            self._gaze_tick(t)
             self.seat_sim = self._seat_similarity(frame)
             self.seat_recent.append(self.seat_sim)
             occupied = float(np.median(self.seat_recent)) >= self.cfg.seat_similarity
@@ -345,6 +351,7 @@ class Engine:
         # a turned head or a sideways glance gives landmarks but a changed eye region, and the
         # real owner then scores like a stranger; such frames count as "present, not scored".
         self.gaze = gaze(pts)
+        self._gaze_tick(t)
         frontal = self._frontal(self.pose, self.gaze)
         ear = float(eye_aspect_ratio(pts))
         eyes_open, blink = self._eyes(ear, t, frontal)
@@ -386,7 +393,7 @@ class Engine:
         else:
             if self.closed_since is not None and t - self.closed_since <= 0.8:
                 blink = True
-                if self.monitor.in_challenge:
+                if self.monitor.in_challenge and self.gaze_ch is None:      # blinks don't pass a dot challenge
                     self.blinks += 1
                     if self.blinks >= self.challenge_need:
                         self.monitor.challenge_passed(t)
@@ -397,6 +404,35 @@ class Engine:
 
     def _closed_for(self, t):
         return 0.0 if self.closed_since is None else t - self.closed_since
+
+    GAZE_LEAD_S = 1.5
+
+    def _start_gaze_challenge(self, t, reason):
+        self.gaze_ch = GazeChallenge(lead=self.GAZE_LEAD_S, rng=self.rng)
+        self.gaze_ch.start(t)
+        self._log(event="gaze_challenge", reason=reason)
+        self.on_event("gaze_challenge", {"targets": [list(p) for p in self.gaze_ch.targets],
+                                         "seconds": self.gaze_ch.seconds, "lead": self.GAZE_LEAD_S,
+                                         "reason": reason})
+
+    def _gaze_tick(self, t):
+        """Feed the running dot challenge the primary face's gaze (None when no face) and act on it."""
+        ch = self.gaze_ch
+        if ch is None:
+            return
+        if not self.monitor.in_challenge:                      # locked, paused or timed out meanwhile
+            self.gaze_ch = None
+            return
+        st = ch.update(self.gaze, t)
+        if st == "running":
+            return
+        self.gaze_ch = None
+        self._log(event="gaze_" + ("passed" if st == "pass" else "failed"), score=round(ch.score, 3))
+        if st == "pass":
+            self.monitor.challenge_passed(t)
+        else:
+            self.monitor.challenge_failed(t)
+        self.on_event("challenge_done", "")
 
     def _start_challenge(self):
         self.blinks = 0

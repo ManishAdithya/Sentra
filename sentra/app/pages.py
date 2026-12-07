@@ -311,7 +311,8 @@ class GazeDot(QWidget):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint |
                          Qt.WindowType.Tool)
         self.on_cancel = on_cancel
-        self.dot, self.left = (0.5, 0.5), 1.0
+        self.dot, self.left, self.ready = (0.5, 0.5), 1.0, False
+        self.heading = "Follow the dot with your eyes. Keep your head still."
         self.setCursor(Qt.CursorShape.BlankCursor)
 
     def present(self, screen):
@@ -323,8 +324,8 @@ class GazeDot(QWidget):
             self.raise_()
             self.activateWindow()
 
-    def set_dot(self, dot, left):
-        self.dot, self.left = dot, left
+    def set_dot(self, dot, left, ready=False):
+        self.dot, self.left, self.ready = dot, left, ready
         self.update()
 
     def keyPressEvent(self, e):
@@ -339,8 +340,7 @@ class GazeDot(QWidget):
         p.fillRect(r, QColor(T.BG))
         p.setPen(QColor(T.TEXT))
         p.setFont(T.body_font(18, W.DemiBold))
-        p.drawText(QRectF(0, 28, r.width(), 30), Qt.AlignmentFlag.AlignCenter,
-                   "Follow the dot with your eyes. Keep your head still.")
+        p.drawText(QRectF(0, 28, r.width(), 30), Qt.AlignmentFlag.AlignCenter, self.heading)
         p.setPen(QColor(T.MUTED))
         p.setFont(T.body_font(13))
         p.drawText(QRectF(0, 60, r.width(), 22), Qt.AlignmentFlag.AlignCenter,
@@ -358,6 +358,10 @@ class GazeDot(QWidget):
         p.drawEllipse(QRectF(x - 14, y - 14, 28, 28))
         p.setBrush(QColor(T.BG))
         p.drawEllipse(QRectF(x - 4, y - 4, 8, 8))
+        if self.ready:
+            p.setPen(QColor(T.ACCENT))
+            p.setFont(T.body_font(15, W.Bold))
+            p.drawText(QRectF(x - 150, y + 36, 300, 24), Qt.AlignmentFlag.AlignCenter, "Get ready: look here")
         p.end()
 
 
@@ -434,7 +438,8 @@ class CapturePage(Page):
         if out.get("phase") == "gaze" and out.get("dot"):
             g = out.get("gaze") or {}
             self.gaze_dot.present(self.window().screen() if self.window() else None)
-            self.gaze_dot.set_dot(out["dot"], g.get("remaining", 0.0) / max(g.get("window", 1.0), 0.1))
+            self.gaze_dot.set_dot(out["dot"], g.get("remaining", 0.0) / max(g.get("window", 1.0), 0.1),
+                                  g.get("ready", False))
             self.title.setText("Follow the dot")
             self.hint.setText("")
             return
@@ -896,8 +901,9 @@ class SettingsPage(Page):
                                                         "turned slightly aside."), oseg),
             (self._text("Blink checks", "If Sentra hasn't seen you blink for a while, it asks you to. "
                                         "Makes it much harder to fool with a photo."), self.liveness),
-            (self._text("Eye-movement check", "When you confirm it's you, follow a moving dot for 6 seconds "
-                                              "after the blinks. Stops someone replaying a video of you."),
+            (self._text("Eye-movement check", "Follow a moving dot for 6 seconds when you confirm it's you, "
+                                              "and when you come back to the desk while guarding. Stops "
+                                              "someone holding up a video of you."),
              self.gaze),
             (self._text("Start with Windows", "Open Sentra when you sign in, ready to confirm it's you."), self.autostart),
             (self._text("Test mode", "Log what would happen instead of locking. Good for trying it out."), self.dry),

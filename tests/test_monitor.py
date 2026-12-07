@@ -13,7 +13,7 @@ from sentra.config import Config
 from sentra.monitor import Observation, PresenceMonitor, State
 
 CFG = Config(fps=4, owner_threshold=0.69, stranger_threshold=0.60, away_s=10, stranger_s=3, unverified_s=45, onlooker_s=1.5, onlooker_clear_s=1.0,
-             liveness_checks=False)   # liveness has its own tests in test_hardening.py
+             liveness_checks=False, gaze_check=False)   # liveness: test_hardening.py, test_return_check.py
 OWNER, STRANGER, MID = 0.80, 0.50, 0.65
 
 

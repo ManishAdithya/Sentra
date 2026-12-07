@@ -68,7 +68,7 @@ class Observation:
 
 @dataclass
 class Action:
-    kind: str                # "lock" | "shield_on" | "shield_off" | "challenge"
+    kind: str                # "lock" | "shield_on" | "shield_off" | "challenge" | "gaze_challenge"
     reason: str = ""
 
 
@@ -97,6 +97,7 @@ class PresenceMonitor:
         self.last_live = now
         self.last_score = None
         self.lock_reason = ""
+        self.resumed_at = now
 
     def pause(self):
         self.state = State.PAUSED
@@ -121,6 +122,12 @@ class PresenceMonitor:
             self.last_live = t
             if self.state == State.CHALLENGE:
                 self.state = State.CHECKING
+
+    def challenge_failed(self, t):
+        """The engine judged the challenge failed early (e.g. the eyes didn't follow the dot):
+        lock on the next step instead of waiting for the time limit."""
+        if self.challenge_until is not None:
+            self.challenge_until = t
 
     @property
     def in_challenge(self):
@@ -164,6 +171,9 @@ class PresenceMonitor:
             if t - self.last_owner >= c.unverified_s:
                 return acts + self._lock(self._unverified_reason(ob))
             return acts
+        # a face after the seat was empty for a while: maybe the owner coming back, maybe a phone
+        # replaying a video of them, held up after they left
+        returned = self.absent_since is not None and t - self.absent_since >= c.return_check_s
         self.absent_since = None
 
         if ob.identity_changed:
@@ -177,6 +187,13 @@ class PresenceMonitor:
             # owner glancing aside never looks like a stranger), which must not let someone who
             # just sat down keep their head turned for the full unverified_s
             self.last_owner = min(self.last_owner, t - c.unverified_s + min(c.new_face_verify_s, c.unverified_s))
+
+        # A video of the owner matches and blinks, but can't follow a dot it has never seen. So a face
+        # that comes back after the seat was empty, or a different tracked face, must follow the dot.
+        # (Not for the first face just after arming or unlocking: that person has just proved it.)
+        if c.gaze_check and self.challenge_until is None and                 (returned or (ob.identity_changed and t - self.resumed_at >= c.new_face_verify_s / 2)):
+            self.challenge_until = t + c.gaze_challenge_s
+            acts.append(Action("gaze_challenge", "returned" if returned else "new face"))
 
         challenged = self.challenge_until is not None
         if ob.score is not None and ob.score >= c.owner_threshold and not challenged:
