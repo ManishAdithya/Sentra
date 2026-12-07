@@ -210,6 +210,23 @@ def evaluate(rows, bpcer_target=0.05):
     fused = {"BPCER": float(np.mean([not live(r) for r in gen])) if gen else None,
              "APCER": {a: float(np.mean([live(r) for r in att if r["task"] == a]))
                        for a in sorted({r["task"] for r in att})}}
+
+    # Sentra's design: the two challenge cues must BOTH pass (blinks rule out photos, following the
+    # dot rules out replays); judged on windows where the dot was shown
+    def challenge(r):
+        return all(k in thr and np.isfinite(r[k]) and r[k] >= thr[k] for k in ("blinks_per_min", "gaze_follow"))
+
+    gd = [r for r in gen if np.isfinite(r["gaze_follow"])]
+    ad = [r for r in att if np.isfinite(r["gaze_follow"])]
+    if gd and ad:
+        fused["challenge"] = {"genuine_windows": len(gd), "BPCER": float(np.mean([not challenge(r) for r in gd])),
+                              "APCER": {a: float(np.mean([challenge(r) for r in ad if r["task"] == a]))
+                                        for a in sorted({r["task"] for r in ad})}}
+        g_ok = lambda r: r["gaze_follow"] >= thr["gaze_follow"]  # noqa: E731
+        fused["gaze_only"] = {"genuine_windows": len(gd), "BPCER": float(np.mean([not g_ok(r) for r in gd])),
+                              "APCER": {a: float(np.mean([g_ok(r) for r in ad if r["task"] == a]))
+                                        for a in sorted({r["task"] for r in ad})},
+                              "blinks_per_min_during_dot": float(np.median([r["blinks_per_min"] for r in gd]))}
     return out, fused
 
 
@@ -228,8 +245,19 @@ def report(rows, per_cue, fused, win_s):
             ap = c.get("APCER_per_attack", {}).get(a)
             cells += ["" if m is None else f"{m:.2f}", "" if ap is None else f"{100 * ap:.0f}%"]
         L.append(f"| {name} | {c['genuine_median']:.2f} | {c['threshold']:.2f} | " + " | ".join(cells) + " |")
-    L += ["", f"Majority vote of the cues: BPCER {100 * (fused['BPCER'] or 0):.0f}%, " +
+    L += ["", f"Majority vote of all cues: BPCER {100 * (fused['BPCER'] or 0):.0f}%, " +
           ", ".join(f"APCER {a} {100 * v:.0f}%" for a, v in fused["APCER"].items()) + "."]
+    ch = fused.get("challenge")
+    if ch:
+        L += ["", f"Blink check AND gaze challenge (windows with the dot, {ch['genuine_windows']} genuine): "
+              f"BPCER {100 * ch['BPCER']:.0f}%, " +
+              ", ".join(f"APCER {a} {100 * v:.0f}%" for a, v in ch["APCER"].items()) + "."]
+    go = fused.get("gaze_only")
+    if go:
+        L += ["", f"Gaze challenge alone: BPCER {100 * go['BPCER']:.0f}%, " +
+              ", ".join(f"APCER {a} {100 * v:.0f}%" for a, v in go["APCER"].items()) +
+              f". People blink less while following the dot (median {go['blinks_per_min_during_dot']:.0f} / min), "
+              "so a blink-rate rule should not run during the gaze challenge; ask for blinks separately."]
     by_task = {}
     for r in rows:
         by_task.setdefault(r["task"], []).append(r)
