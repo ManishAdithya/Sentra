@@ -120,8 +120,8 @@
 <!-- ============================================================ ticker -->
 <div class="ticker" aria-hidden="true">
   <div class="ticker-track">
-    <span>Blink liveness</span><span>BioHash · 1024 bits</span><span>PIN + biometric</span><span>Works with a mask</span><span>Revocable template</span><span>Offline · no account</span><span>Privacy shield</span><span>CPU only</span>
-    <span>Blink liveness</span><span>BioHash · 1024 bits</span><span>PIN + biometric</span><span>Works with a mask</span><span>Revocable template</span><span>Offline · no account</span><span>Privacy shield</span><span>CPU only</span>
+    <span>Blink + eye-movement liveness</span><span>Glasses on or off</span><span>BioHash · 1024 bits</span><span>PIN + biometric</span><span>Works with a mask</span><span>Revocable template</span><span>Offline · no account</span><span>Privacy shield</span><span>CPU only</span>
+    <span>Blink + eye-movement liveness</span><span>Glasses on or off</span><span>BioHash · 1024 bits</span><span>PIN + biometric</span><span>Works with a mask</span><span>Revocable template</span><span>Offline · no account</span><span>Privacy shield</span><span>CPU only</span>
   </div>
 </div>
 
@@ -264,7 +264,7 @@
       <li class="pstep" data-tag="478 LANDMARKS"><span class="pn">01 · Find</span><h3>Map the face</h3>
         <p>Google’s MediaPipe face landmarker places 478 points on your face. Sentra only cares about the ones around your eyes and brows.</p><code>MediaPipe Face Landmarker</code></li>
       <li class="pstep" data-tag="BLINK × RANDOM"><span class="pn">02 · Prove</span><h3>Prove you’re live</h3>
-        <p>Before guarding starts, Sentra asks you to blink a random number of times. A printed photo or a still screen can’t follow the prompt.</p><code>eye aspect ratio · challenge-response</code></li>
+        <p>Before guarding starts, Sentra asks you to blink a random number of times, then follow a dot that jumps to random places. A photo can’t blink, and a recorded video can’t know where the dot goes next. The dot comes back whenever you return to the desk.</p><code>eye aspect ratio · gaze following · challenge-response</code></li>
       <li class="pstep" data-tag="192 × 80 PX"><span class="pn">03 · Crop</span><h3>Cut out the eye band</h3>
         <p>The eyes are rotated level, scaled to a fixed distance apart and cropped to a 192×80 grayscale band. The mask-covered half of your face is never looked at.</p><code>align · crop · CLAHE</code></li>
       <li class="pstep" data-tag="16-D + 16-D"><span class="pn">04 · Describe</span><h3>Describe the texture</h3>
@@ -461,9 +461,14 @@
       <details class="rise"><summary>Will Sentra lock my session if I look down?</summary>
         <p>Sentra skips frames it can’t score fairly and checks whether your seat is still occupied. It locks only if it can’t
           verify you for an extended period. You can also pause guarding from the system tray.</p></details>
-      <details class="rise"><summary>How does the blink check protect against photos?</summary>
+      <details class="rise"><summary>How does Sentra tell a real person from a photo or video?</summary>
         <p>Before guarding begins, Sentra asks you to blink a randomly chosen number of times. A still image can’t follow the
-          prompt. In testing, one of 100 simulated photo attacks passed the check.</p></details>
+          prompt; in testing, one of 100 simulated photo attacks passed. A replayed video can blink, so Sentra also shows a dot
+          that jumps to random places and checks that your eyes follow it. It asks again when you come back to the desk or a
+          new face appears.</p></details>
+      <details class="rise"><summary>I wear glasses only sometimes. Will it still know me?</summary>
+        <p>Yes. Sentra can learn a second look, with glasses on and off. It asks right after you enrol, or you can add it
+          later in Settings. You confirm it’s you first, so no one else can add their face to your profile.</p></details>
       <details class="rise"><summary>What happens to my webcam feed?</summary>
         <p>Frames are processed in memory on your PC and discarded. Sentra stores only your 1024-bit code, your settings and
           an activity log, all locally.</p></details>
