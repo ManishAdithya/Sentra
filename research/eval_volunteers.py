@@ -190,6 +190,22 @@ def analyse(recs, n_boot=500):
 
     tasks_seen = sorted({w["task"] for w in win})
     s1 = [w for w in win if w["session"] == 1]
+    # genuine scores per task: works with a single volunteer (no impostors needed)
+    genuine_rows = []
+    for task in tasks_seen:
+        sc, cov = [], []
+        for w in win:
+            T = tmpl.get((w["subject"], w["session"]))
+            if w["task"] == task and T is not None:
+                sc += list(T.biohash(w["W"]))
+                cov.append(w["coverage"])
+        if sc:
+            sc = np.array(sc)
+            genuine_rows.append({"task": task, "windows": int(len(sc)), "coverage": float(np.mean(cov)),
+                                 "median": float(np.median(sc)), "min": float(sc.min()),
+                                 "FRR@deployed": float(np.mean(sc < CFG.owner_threshold)),
+                                 "stranger_rate": float(np.mean(sc < CFG.stranger_threshold))})
+
     condition("all tasks, session 1", s1)
     for task in tasks_seen:
         condition(task, [w for w in s1 if w["task"] == task])
@@ -239,11 +255,14 @@ def analyse(recs, n_boot=500):
         if "blink" in tasks:
             d = tasks["blink"]["data"]
             b = blinks(d)
-            hits = [int(np.sum((b >= t0) & (b < t0 + 3.0)) == n) for t0, n in d["prompts"]]
-            if hits and blink_rows and blink_rows[-1]["subject"] == s:
-                blink_rows[-1]["prompted_exact"] = float(np.mean(hits))
-            elif hits:
-                blink_rows.append({"subject": s, "session": ses, "prompted_exact": float(np.mean(hits))})
+            counts = [(int(np.sum((b >= t0) & (b < t0 + 3.0))), int(n)) for t0, n in d["prompts"]]
+            if counts:
+                row = {"prompted_exact": float(np.mean([c == n for c, n in counts])),
+                       "prompted_at_least": float(np.mean([c >= n for c, n in counts]))}
+                if blink_rows and blink_rows[-1]["subject"] == s and blink_rows[-1]["session"] == ses:
+                    blink_rows[-1].update(row)
+                else:
+                    blink_rows.append({"subject": s, "session": ses, **row})
 
     # swap: time from the switch (operator mark) to the first window below the stranger threshold
     swaps = []
@@ -266,7 +285,7 @@ def analyse(recs, n_boot=500):
                      "device": r["meta"].get("device", ""), "fps": r["meta"].get("fps"),
                      "face_rate": r["meta"].get("face_rate")} for r in recs]
     return {"verification": rows, "attacks": attack_rows, "blinks": blink_rows, "swaps": swaps,
-            "quality": quality_rows,
+            "quality": quality_rows, "genuine": genuine_rows,
             "n_subjects": len({r["subject"] for r in recs}), "n_recordings": len(recs)}
 
 
@@ -286,6 +305,13 @@ def report(res):
                  f"{'' if not ci else f'{100 * ci[0]:.1f} to {100 * ci[1]:.1f}%'} | {pct(r['FRR@deployed'])} | "
                  f"{pct(r['FAR@deployed'])} | {pct(r['TAR@FAR=1%'])} | {r['AUC']:.3f} | "
                  f"{pct(r['accuracy_at_EER'])} | {pct(r['EER_cosine'])} |")
+    if res.get("genuine"):
+        L += ["", "## Genuine scores per task (owner vs own template)", "",
+              "| Task | Frames scored | Decisions | Median score | Lowest | Rejected @ owner thr. | "
+              "Called stranger |", "|---|---|---|---|---|---|---|"]
+        for g in res["genuine"]:
+            L.append(f"| {g['task']} | {pct(g['coverage'])} | {g['windows']} | {g['median']:.3f} | {g['min']:.3f} | "
+                     f"{pct(g['FRR@deployed'])} | {pct(g['stranger_rate'])} |")
     if res["attacks"]:
         L += ["", "## Presentation attacks (face matcher alone, before liveness)", "",
               "| Attack | Windows | IAPMR @ deployed | IAPMR @ EER thr. | Blinks / min |", "|---|---|---|---|---|"]
@@ -296,12 +322,14 @@ def report(res):
     if res["blinks"]:
         b = [x["blinks_per_min_work"] for x in res["blinks"] if "blinks_per_min_work" in x]
         p = [x["prompted_exact"] for x in res["blinks"] if "prompted_exact" in x]
+        p2 = [x["prompted_at_least"] for x in res["blinks"] if "prompted_at_least" in x]
         L += ["", "## Blinks", ""]
         if b:
             L.append(f"Natural blink rate while reading: median {np.median(b):.1f} / min "
                      f"(range {min(b):.1f} to {max(b):.1f}).")
         if p:
-            L.append(f"Prompted blinks counted exactly right: {100 * np.mean(p):.1f}% of requests.")
+            L.append(f"Prompted blinks counted exactly right: {100 * np.mean(p):.1f}% of requests; "
+                     f"at least the requested number: {100 * np.mean(p2):.1f}%.")
     if res["swaps"]:
         d = [s["detect_s"] for s in res["swaps"] if s["detect_s"] is not None]
         L += ["", "## Seat swaps (intruder takes over)", "",
