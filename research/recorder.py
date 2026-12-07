@@ -72,11 +72,14 @@ TASKS = {t.name: t for t in [
     Task("leave", 30, "Stand up and walk away. Come back after about 10 s. Operator: press M on return."),
     Task("swap", 40, "Owner sits normally. After ~15 s the other person takes the seat. Operator: press M "
                      "at the switch.", kind="swap"),
+    # attacks show the moving dot too: a live person follows it, a photo or a replayed video can't
     Task("print_photo", 20, "Operator: hold the printed photo in front of the camera, moving it a little.",
-         kind="attack"),
-    Task("screen_photo", 20, "Operator: show the photo full-screen on a phone or tablet.", kind="attack"),
-    Task("screen_video", 20, "Operator: replay the video on a phone or tablet.", kind="attack"),
-    Task("cutout", 20, "Operator: hold the eye-cut photo over your own eyes.", kind="attack"),
+         kind="attack", stimulus="gaze"),
+    Task("screen_photo", 20, "Operator: show the photo full-screen on a phone or tablet.", kind="attack",
+         stimulus="gaze"),
+    Task("screen_video", 20, "Operator: replay the video on a phone or tablet.", kind="attack", stimulus="gaze"),
+    Task("cutout", 20, "Operator: hold the eye-cut photo over your own eyes; follow the dot with your eyes.",
+         kind="attack", stimulus="gaze"),
 ]}
 GENUINE = ["enrol", "enrol_glasses", "work", "gaze", "blink", "phone", "glance", "glasses", "mask", "dim", "leave"]
 
