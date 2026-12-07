@@ -369,6 +369,7 @@ class MainWindow(QWidget):
             b.clicked.connect(lambda _=False, k=key: self.goto(k))
         p["welcome"].setup.connect(self._new_profile)
         p["welcome"].existing.connect(self._choose_existing)
+        p["welcome"].back.connect(lambda: self.goto("settings"))
         p["profile"].back.connect(lambda: self.goto("welcome"))
         p["profile"].proceed.connect(self._enrol)
         p["existing"].back.connect(lambda: self.goto("welcome"))
@@ -458,13 +459,16 @@ class MainWindow(QWidget):
             self.approved_at is not None and time.monotonic() - self.approved_at < APPROVAL_S)
 
     def _use_profile(self, user):
+        if user != self.cfg.user:
+            self._stop_guard()                        # guarding was for the previous profile
         self.cfg.user = user
         self.cfg.save()
         self._enter_home()
 
     def _switch_profile(self):
-        self._stop_guard()
-        self.p["welcome"].set_has_users(bool(self.auth.store.db))
+        """Nothing changes until another profile is picked or made, so Back returns to Settings
+        (and guarding keeps running) if this was a misclick."""
+        self.p["welcome"].set_has_users(bool(self.auth.store.db), can_go_back=self.cfg.user in self.auth.store.db)
         self.goto("welcome")
 
     def _enter_home(self):
@@ -545,6 +549,8 @@ class MainWindow(QWidget):
                 self.goto("settings")
 
     def _capture(self, mode, user, pin):
+        if self.engine:
+            self._stop_guard()                        # the check needs the camera
         self.pending = (mode, user, pin)
         self.p["capture"].start(mode, user)
         self.goto("capture")

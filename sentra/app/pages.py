@@ -141,6 +141,7 @@ class SplashPage(Page):
 class WelcomePage(Page):
     setup = Signal()
     existing = Signal()
+    back = Signal()
 
     def __init__(self):
         super().__init__()
@@ -155,13 +156,18 @@ class WelcomePage(Page):
         self.go.clicked.connect(self.setup)
         self.have = button("I'm already enrolled", "Ghost")
         self.have.clicked.connect(self.existing)
-        left = vbox(None, eyebrow, 6, head, 10, body, 26, hbox(self.go, self.have, None), None, spacing=8)
+        self.back_btn = button("Back", "Secondary", 110)
+        self.back_btn.clicked.connect(self.back)
+        self.back_btn.hide()
+        left = vbox(None, eyebrow, 6, head, 10, body, 26, hbox(self.back_btn, self.go, self.have, None), None,
+                    spacing=8)
         self.orb = StatusOrb(380)
         self.orb.set_state("owner")
         self.setLayout(hbox(left, None, self.orb, margins=(64, 0, 56, 30)))
 
-    def set_has_users(self, has):
+    def set_has_users(self, has, can_go_back=False):
         self.have.setVisible(has)
+        self.back_btn.setVisible(can_go_back)
 
 
 # =================================================================== create profile
@@ -351,7 +357,7 @@ class QuestionPage(Page):
 class GazeDot(QWidget):
     """Full-screen eye-movement check: a dot jumps between random places and the eyes must follow
     it. Covers the screen the app is on (the one with the webcam, normally) so the eyes move far
-    enough to measure. Esc cancels."""
+    enough to measure. Esc or the Cancel button (top right) cancels."""
 
     def __init__(self, on_cancel):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint |
@@ -359,7 +365,10 @@ class GazeDot(QWidget):
         self.on_cancel = on_cancel
         self.dot, self.left, self.ready = (0.5, 0.5), 1.0, False
         self.heading = "Follow the dot with your eyes. Keep your head still."
-        self.setCursor(Qt.CursorShape.BlankCursor)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+
+    def _cancel_rect(self):
+        return QRectF(self.width() - 140, 24, 116, 40)
 
     def present(self, screen):
         if not self.isVisible():
@@ -379,6 +388,11 @@ class GazeDot(QWidget):
             self.hide()
             self.on_cancel()
 
+    def mousePressEvent(self, e):
+        if self._cancel_rect().contains(e.position()):
+            self.hide()
+            self.on_cancel()
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -390,7 +404,7 @@ class GazeDot(QWidget):
         p.setPen(QColor(T.MUTED))
         p.setFont(T.body_font(13))
         p.drawText(QRectF(0, 60, r.width(), 22), Qt.AlignmentFlag.AlignCenter,
-                   "A recording can't know where it goes next.  Esc cancels.")
+                   "A recording can't know where it goes next.  Esc or Cancel stops.")
         bar = QRectF(r.width() * 0.3, r.height() - 36, r.width() * 0.4, 4)
         p.fillRect(bar, QColor(T.SURFACE_3))
         p.fillRect(QRectF(bar.left(), bar.top(), bar.width() * max(0.0, min(1.0, self.left)), 4), QColor(T.ACCENT))
@@ -404,6 +418,13 @@ class GazeDot(QWidget):
         p.drawEllipse(QRectF(x - 14, y - 14, 28, 28))
         p.setBrush(QColor(T.BG))
         p.drawEllipse(QRectF(x - 4, y - 4, 8, 8))
+        c = self._cancel_rect()
+        p.setPen(QColor(T.BORDER))
+        p.setBrush(QColor(T.SURFACE_3))
+        p.drawRoundedRect(c, 10, 10)
+        p.setPen(QColor(T.TEXT))
+        p.setFont(T.body_font(14, W.DemiBold))
+        p.drawText(c, Qt.AlignmentFlag.AlignCenter, "Cancel")
         if self.ready:
             p.setPen(QColor(T.ACCENT))
             p.setFont(T.body_font(15, W.Bold))

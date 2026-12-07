@@ -119,3 +119,35 @@ def test_delete_profile_needs_the_owner(win):
     win.auth.store.db.pop("ana")                                       # what auth.revoke does on success
     win._capture_done({"ok": True, "reason": "ok", "score": 0.9})
     assert win.cfg.user == "" and page(win) == "welcome"
+
+
+def test_switch_profile_misclick_goes_back(win):
+    win.auth = FakeAuth(["ana", "bob"])
+    win.cfg.user = "ana"
+    win.engine = object()                                              # pretend guarding is on
+    stopped = []
+    win._stop_guard = lambda: (stopped.append(1), setattr(win, "engine", None))
+    win._switch_profile()
+    assert page(win) == "welcome" and win.p["welcome"].back_btn.isVisibleTo(win.p["welcome"])
+    assert not stopped                                                 # a misclick doesn't stop guarding
+    win.p["welcome"].back.emit()
+    assert page(win) == "settings" and win.cfg.user == "ana"
+    win._switch_profile()
+    win._choose_existing()
+    win._existing_chosen("bob")
+    assert win.cfg.user == "bob" and stopped                           # a real switch does
+
+
+def test_dot_overlay_cancel_button(win):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtCore import QEvent
+    dot = win.p["capture"].gaze_dot
+    hits = []
+    dot.on_cancel = lambda: hits.append(1)
+    dot.resize(1200, 800)
+    c = dot._cancel_rect().center()
+    ev = QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(c), QPointF(c), Qt.MouseButton.LeftButton,
+                     Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    dot.mousePressEvent(ev)
+    assert hits == [1]
