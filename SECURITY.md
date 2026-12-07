@@ -140,6 +140,7 @@ CameraSource thread ──newest frame + time──▶ Engine thread ──event
   - The first profile on a PC can be made freely. After that, a new profile is only offered once an enrolled person passes a full check (their PIN, a face match, blinks and the eye-movement dot). The approval lasts 5 minutes and covers one new profile.
   - Deleting a profile (Settings) asks for the same full check of that profile's owner, then removes its template and every look.
   - Both gates live in the app. Someone who can write to the templates file as the same Windows user can still bypass them; that matches the throttle note below.
+- **Wrong PIN:** each profile keeps a 12-bit PIN tag (PBKDF2, same cost as the template key). The PIN screen uses it to say "Wrong PIN" before the camera step, and a wrong PIN counts toward the throttle. It is deliberately short: a typo is caught 4095 times in 4096, but a stolen and decrypted profile file can't confirm a PIN offline, only narrow the guesses (about 1 in 4096 PINs share the tag). Profiles made before this get their tag at their next successful check.
 - **PIN rules:** new profiles need at least 6 characters, not one character repeated, not a simple sequence, and not a common PIN. Existing 4-character PINs keep working, because the PIN is part of the template key.
 - **Settings (`sentra_config.json`)**
   - Every value is validated and clamped on load, and written atomically.

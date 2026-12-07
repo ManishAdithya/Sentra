@@ -1,4 +1,5 @@
 """Periocular authentication engine: embedding, enrolment, verification, revocation, audit log."""
+import hashlib
 import json
 import os
 import time
@@ -117,6 +118,15 @@ class TemplateStore:
         return self.wait_s(user, now)
 
 
+PIN_TAG_BITS = 12
+
+
+def pin_tag(pin, salt):
+    """A 12-bit tag of the PIN (3 hex digits), as slow to compute as the template key."""
+    dk = hashlib.pbkdf2_hmac("sha256", pin.encode(), b"sentra-pin-tag|" + salt, bh.PBKDF2_ITERS, dklen=2)
+    return f"{int.from_bytes(dk, 'big') >> (16 - PIN_TAG_BITS):03x}"
+
+
 class PeriocularAuth:
     def __init__(self, embedder=None, store=None):
         self.emb = embedder or Embedder()
@@ -129,6 +139,26 @@ class PeriocularAuth:
 
     def exists(self, user):
         return user in self.store.db
+
+    def check_pin(self, user, pin):
+        """Catch a mistyped PIN straight away, before the camera step. Each profile keeps a short
+        PIN tag (PIN_TAG_BITS bits), not a full PIN hash: a wrong PIN is caught 4095 times in
+        4096, but someone who steals and decrypts the profile file still can't confirm a PIN
+        offline. It only narrows the guesses, and the PIN alone opens nothing without the eyes.
+        A wrong PIN counts as a failed attempt for the throttle."""
+        rec = self.store.db.get(user)
+        if rec is None:
+            return {"ok": False, "reason": "unknown user"}
+        wait = self.store.wait_s(user)
+        if wait > 0:
+            return {"ok": False, "reason": "too many attempts", "retry_in": wait}
+        if "pin_tag" not in rec:                              # made before PIN tags: can't tell yet
+            return {"ok": True, "reason": "unchecked"}
+        if pin_tag(pin, bytes.fromhex(rec["salt"])) == rec["pin_tag"]:
+            return {"ok": True, "reason": "ok"}
+        self.store.log(event="wrong_pin", user=user)
+        wait = self.store.record_attempt(user, False)
+        return {"ok": False, "reason": "wrong PIN", "retry_in": wait}
 
     def enrol(self, user, pin, embeddings):
         """Average several frames for a stable template, then BioHash it with a fresh salt.
@@ -145,6 +175,7 @@ class PeriocularAuth:
         self.store.db[user] = {
             "salt": salt.hex(),
             "template": bh.to_hex(bh.biohash(mean, bh.derive_seed(pin, salt))),
+            "pin_tag": pin_tag(pin, salt),
             "bits": bh.N_BITS,
             "version": version,
             "enrolled": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -161,6 +192,10 @@ class PeriocularAuth:
         if wait > 0:
             self.store.log(event="verify_throttled", user=user, wait_s=wait)
             return {"accepted": False, "reason": "too many attempts", "score": None, "retry_in": wait}
+        if "pin_tag" in rec and pin_tag(pin, bytes.fromhex(rec["salt"])) != rec["pin_tag"]:
+            self.store.log(event="verify", user=user, reason="wrong PIN", accepted=False)
+            self.store.record_attempt(user, False)
+            return {"accepted": False, "reason": "wrong PIN", "score": None}
         seed = bh.derive_seed(pin, bytes.fromhex(rec["salt"]))
         mean = embeddings.mean(0)
         mean /= np.linalg.norm(mean)
@@ -171,6 +206,9 @@ class PeriocularAuth:
         reason = "ok" if accepted else ("liveness failed" if not live else "biometric mismatch")
         self.store.log(event="verify", user=user, score=round(score, 4), live=live,
                        accepted=accepted, threshold=self.threshold)
+        if accepted and "pin_tag" not in rec:                # older profile: the PIN is proven now
+            rec["pin_tag"] = pin_tag(pin, bytes.fromhex(rec["salt"]))
+            self.store.save()
         self.store.record_attempt(user, accepted)
         return {"accepted": accepted, "reason": reason, "score": score, "threshold": self.threshold,
                 "probe": bh.to_hex(probe), "template": rec["template"], "bits": rec["bits"]}

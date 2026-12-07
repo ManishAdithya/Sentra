@@ -107,3 +107,28 @@ def test_same_person_check_between_the_two_steps():
     s.anchor = (np.array([330.0, 240.0]), 100.0, 11.0)
     assert not s._same_person(*eyes(330, 100), 100.0, 11.0 + sess.MAX_GAP_S + 0.1)   # gone too long
     assert bh.N_BITS == 1024
+
+
+def test_wrong_pin_is_caught_before_the_camera(tmp_path):
+    from periocular.system import pin_tag
+    auth = make_auth(tmp_path)
+    assert auth.check_pin("ana", "1234")["ok"]
+    r = auth.check_pin("ana", "4321")
+    assert not r["ok"] and r["reason"] == "wrong PIN"
+    assert auth.store.attempts["ana"]["fails"] == 1                    # counts toward the throttle
+    v = auth.verify("ana", "4321", frames(OWNER))
+    assert not v["accepted"] and v["reason"] == "wrong PIN"
+    s = sess.Session(auth)
+    assert "Wrong PIN" in s.start("verify", "ana", "4321")
+    # the tag is short: different PINs share it (1 in 4096), so it can't confirm a PIN offline
+    salt = bytes.fromhex(auth.store.db["ana"]["salt"])
+    tags = [pin_tag(f"{k:06d}", salt) for k in range(300)]
+    assert len(set(tags)) < len(tags) and len(auth.store.db["ana"]["pin_tag"]) == 3
+
+
+def test_older_profiles_get_a_pin_tag_on_the_next_good_check(tmp_path):
+    auth = make_auth(tmp_path)
+    del auth.store.db["ana"]["pin_tag"]
+    assert auth.check_pin("ana", "9999")["reason"] == "unchecked"       # can't tell yet
+    assert auth.verify("ana", "1234", frames(OWNER, seed=1))["accepted"]
+    assert "pin_tag" in auth.store.db["ana"] and not auth.check_pin("ana", "9999")["ok"]

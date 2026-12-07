@@ -26,6 +26,13 @@ SWITCH_S, MAX_GAP_S, MAX_JUMP_IOD = 6.0, 2.0, 0.6
 GAZE_LEAD_S = 1.5                     # "get ready": the first dot shows this long before measuring
 
 
+def pin_message(r):
+    """Words for a failed check_pin (also used by the app's PIN screen)."""
+    if r["reason"] == "too many attempts" or r.get("retry_in"):
+        return f"Wrong PIN. Too many tries: wait {r['retry_in']} s before trying again."             if r["reason"] == "wrong PIN" else f"Too many tries. Wait {r['retry_in']} s before trying again."
+    return "Wrong PIN. Try again." if r["reason"] == "wrong PIN" else r["reason"]
+
+
 class Session:
     def __init__(self, auth, gaze_check=False):
         """gaze_check: after the blinks, ask the eyes to follow a moving dot (needs a screen that
@@ -58,6 +65,10 @@ class Session:
             return f"'{user}' is already enrolled. Revoke it first (requires verification)."
         if mode in ("verify", "revoke", "add_look") and not self.auth.exists(user):
             return f"'{user}' is not enrolled"
+        if mode in ("verify", "revoke", "add_look") and hasattr(self.auth, "check_pin"):
+            r = self.auth.check_pin(user, pin)             # say so now, not after the camera step
+            if not r["ok"]:
+                return pin_message(r)
         self.reset()
         self.mode, self.user, self.pin, self.phase, self.started = mode, user, pin, "capture", time.time()
         if mode != "enrol":

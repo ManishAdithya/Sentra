@@ -28,6 +28,9 @@ class FakeAuth:
     def exists(self, u):
         return u in self.store.db
 
+    def check_pin(self, user, pin):
+        return {"ok": pin != "000000", "reason": "ok" if pin != "000000" else "wrong PIN"}
+
 
 @pytest.fixture
 def win(monkeypatch):
@@ -151,3 +154,11 @@ def test_dot_overlay_cancel_button(win):
                      Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
     dot.mousePressEvent(ev)
     assert hits == [1]
+
+
+def test_wrong_pin_is_caught_on_the_pin_screen(win):
+    win.auth = FakeAuth(["ana"])
+    win.cfg.user = "ana"
+    win._start_stop()
+    win._arm_with_pin("000000")
+    assert page(win) == "pin" and win.captures == [] and "Wrong PIN" in win.p["pin"].error.text()

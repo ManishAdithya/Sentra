@@ -518,9 +518,10 @@ class MainWindow(QWidget):
 
     def _arm_with_pin(self, pin):
         user = self.pin_user or self.cfg.user
-        wait = self.auth.store.wait_s(user)
-        if wait > 0:
-            self.p["pin"].fail(f"Too many tries. Wait {wait} s before trying again.")
+        r = self.auth.check_pin(user, pin)            # a wrong PIN is caught here, before the camera
+        if not r["ok"]:
+            from periocular.session import pin_message
+            self.p["pin"].fail(pin_message(r))
             return
         self._capture(self.pin_purpose, user, pin)
 
