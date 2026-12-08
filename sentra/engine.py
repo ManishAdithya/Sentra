@@ -34,7 +34,7 @@ from .monitor import Observation, PresenceMonitor, State
 from .tracking import FaceTracker
 
 TRACE_HEADER = ("time,state,primary,track,score,fresh,onlookers,pitch,yaw,gaze_x,gaze_y,seat_sim,skin,eye_match,eyes_visible,"
-                "quality,camera,latency_ms,actions")
+                "quality,camera,latency_ms,ref_sim,actions")
 WAKE_GAP_S = 20.0          # an iteration gap this long means the PC was asleep
 LOCKED_RETRY_S = 10.0      # after a failed lock, try again this often
 
@@ -93,6 +93,12 @@ class Engine:
         self.owner_skin = deque(maxlen=120)   # skin share of the eye region on confirmed-owner frames
         self.owner_eye = None                 # average eye-region pattern on confirmed-owner frames
         self.eyes = None                      # (skin share, pattern match, visible) for the primary face
+        # swap check: how the confirmed owner's eye region looked earlier this session
+        self.owner_ref = None                 # unit raw-embedding reference (slow average)
+        self.win_mean = None                  # mean of the current scoring window
+        self.ref_sim = None                   # cosine of win_mean to owner_ref
+        self.unfamiliar = 0                   # new frames in a row below swap_similarity
+        self.last_emb_t = None                # time of the newest embedding already counted
         self.trace = None                     # per-frame CSV for tuning (dry run, or trace=true)
         if (cfg.dry_run or cfg.trace) and auth is not None:
             self._open_trace(os.path.join(os.path.dirname(auth.store.path), "sentra_trace.csv"))
@@ -170,6 +176,8 @@ class Engine:
         self.seat_recent.clear()
         self.track_id = None
         self.gaze_ch = None
+        self.owner_ref, self.win_mean, self.ref_sim = None, None, None
+        self.unfamiliar, self.last_emb_t = 0, None
 
     # ---------- loop ----------
     def _run(self):
@@ -280,7 +288,9 @@ class Engine:
         self.health["camera"] = ob.camera
         self.health["quality"] = ob.quality
         self.health["detail"] = camlib.MESSAGES.get(ob.camera, "")
+        was_suspect = self.monitor.suspect
         acts = self.monitor.step(ob)
+        self._update_owner_ref(was_suspect)
         if self.trace:
             self._trace(ob, acts)
         for act in acts:
@@ -290,6 +300,9 @@ class Engine:
                 self._start_challenge()
             elif act.kind == "gaze_challenge":
                 self._start_gaze_challenge(ob.t, act.reason)
+            elif act.kind == "swap":
+                self._log(event="swap_suspected", score=None if ob.score is None else round(ob.score, 4),
+                          similarity=None if self.ref_sim is None else round(self.ref_sim, 3))
             else:
                 self.on_event(act.kind, act.reason)
         self._emit_state()
@@ -368,13 +381,14 @@ class Engine:
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             self.scorer.add(self.auth.emb([periocular_crop(gray, pts)])[0], t, prim.id)
         score = self.scorer.score(t)
+        familiar = self._familiar(t)
         if frontal and visible and q.ok and score is not None and score >= self.cfg.owner_threshold \
                 and not self.monitor.in_challenge:
             self._learn_owner(frame, pts)
             self._learn_eyes(crop)
         self._debug(frame, faces, score)
         return Observation(t, primary=True, score=score, onlookers=int(onlookers), identity_changed=changed,
-                           blink=blink, eyes_closed_s=self._closed_for(t),
+                           blink=blink, familiar=familiar, eyes_closed_s=self._closed_for(t),
                            quality="" if q.ok or not visible else q.reason)
 
     def _eyes(self, ear, t, frontal):
@@ -503,6 +517,38 @@ class Engine:
         self.owner_eye = pat if self.owner_eye is None else 0.95 * self.owner_eye + 0.05 * pat
         self.owner_eye /= np.linalg.norm(self.owner_eye) + 1e-6
 
+    # ---------- swap check ----------
+    REF_ALPHA = 0.05                          # per new frame: the reference follows slow light changes only
+
+    def _familiar(self, t):
+        """Compare the scoring window with the owner seen earlier this session. False only after
+        swap_ticks new frames in a row fall below swap_similarity; None when nothing to compare."""
+        self.win_mean = m = self.scorer.mean(t)
+        if m is None or self.owner_ref is None:
+            self.ref_sim = None
+            return None
+        self.ref_sim = sim = float(m @ self.owner_ref)
+        newest = self.scorer.newest()
+        if newest != self.last_emb_t:                     # count each new frame once
+            self.last_emb_t = newest
+            self.unfamiliar = self.unfamiliar + 1 if sim < self.cfg.swap_similarity else 0
+        if self.unfamiliar >= self.cfg.swap_ticks:
+            return False
+        return True if sim >= self.cfg.swap_similarity else None
+
+    def _update_owner_ref(self, was_suspect):
+        """Learn the reference only from a confirmed owner whose window looks familiar (so a slow
+        slide into the seat can't drag it along). After a suspected swap is cleared by a strong
+        confirmation (e.g. glasses put on), start the reference again from the current window."""
+        m, mon = self.win_mean, self.monitor
+        if m is None or mon.state != State.OWNER or mon.suspect or self.scorer.fresh_count() < self.cfg.window:
+            return
+        if self.owner_ref is None or (was_suspect and not mon.suspect):
+            self.owner_ref, self.unfamiliar = m.copy(), 0
+        elif self.ref_sim is not None and self.ref_sim >= self.cfg.swap_similarity:
+            r = (1 - self.REF_ALPHA) * self.owner_ref + self.REF_ALPHA * m
+            self.owner_ref = r / (np.linalg.norm(r) + 1e-12)
+
     def _learn_owner(self, frame, face):
         """On fresh confirmed-owner frames only: remember the usual head pose and what the seat
         looks like with the owner in it (head, shoulders, clothes). Slow averaging, so a single
@@ -611,6 +657,7 @@ class Engine:
             f"{'' if self.seat_sim is None else round(self.seat_sim, 3)},"
             f"{'' if e is None else round(e[0], 3)},{'' if e is None or e[1] is None else round(e[1], 3)},"
             f"{'' if e is None else int(e[2])},{ob.quality},{ob.camera},{round(self.latency * 1000)},"
+            f"{'' if self.ref_sim is None else round(self.ref_sim, 3)},"
             f"{' '.join(a.kind + ':' + a.reason for a in acts)}\n")
 
     def _debug(self, frame, faces, score):

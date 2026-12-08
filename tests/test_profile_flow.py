@@ -162,3 +162,33 @@ def test_wrong_pin_is_caught_on_the_pin_screen(win):
     win._start_stop()
     win._arm_with_pin("000000")
     assert page(win) == "pin" and win.captures == [] and "Wrong PIN" in win.p["pin"].error.text()
+
+
+def test_weak_start_match_warns_about_lookalikes(win):
+    win.auth = FakeAuth(["ana"])
+    win.auth.store.logged = []
+    win.auth.store.log = lambda **kw: win.auth.store.logged.append(kw)
+    win.cfg.user = "ana"
+    win._begin_guard = lambda user, pin, score: None
+    msgs = []
+    win.tray.showMessage = lambda *a: msgs.append(a[1])
+    win._start_stop()
+    win._arm_with_pin("482915")
+    win._capture_done({"ok": True, "reason": "ok", "score": 0.72})
+    assert msgs and "lookalikes" in msgs[0]
+    assert win.auth.store.logged[-1]["event"] == "weak_match"
+    msgs.clear()
+    win._start_stop()
+    win._arm_with_pin("482915")
+    win._capture_done({"ok": True, "reason": "ok", "score": 0.91})
+    assert msgs == []
+
+
+def test_strict_raises_the_owner_bar_too(win):
+    s = win.p["settings"]
+    win.cfg.user = "ana"
+    s.cfg = win.cfg
+    s._sens(2)
+    assert win.cfg.owner_threshold == 0.76 and win.cfg.stranger_threshold == 0.72
+    s._sens(1)
+    assert win.cfg.owner_threshold == 0.69 and win.cfg.stranger_threshold == 0.66

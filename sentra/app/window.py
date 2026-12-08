@@ -630,9 +630,17 @@ class MainWindow(QWidget):
             cap.show_result(False, "Couldn't add the look", reason)
             return
         if res.get("ok") and mode == "verify":
-            cap.show_result(True, "It's you", f"Match {score:.2f}. Guarding starts now.")
+            weak = score is not None and score < self.cfg.weak_match
+            cap.show_result(True, "It's you", f"Match {score:.2f}. Guarding starts now." if not weak else
+                            f"Match {score:.2f}, a weak match. In this light Sentra may not tell you apart "
+                            "from someone who looks like you. More light on your face helps.")
             self._begin_guard(user, pin, score)
-            QTimer.singleShot(1100, self._enter_home)
+            if weak:
+                self.auth.store.log(event="weak_match", user=user, score=round(score, 4))
+                self.tray.showMessage("Sentra", "Weak match: the light is too dim to tell you apart from lookalikes "
+                                      "such as family. Add light on your face, then start again.",
+                                      QSystemTrayIcon.MessageIcon.Warning, 8000)
+            QTimer.singleShot(3500 if weak else 1100, self._enter_home)
             return
         if reason == "too many attempts":
             detail = f"Too many failed tries. Wait {res.get('retry_in', 30)} s, then try again."

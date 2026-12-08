@@ -68,6 +68,14 @@ class OwnerScorer:
     def newest(self):
         return self.buf[-1][0] if self.buf else None
 
+    def mean(self, now=None):
+        """Unit-length mean of the fresh window (raw embedding space), or None if too few."""
+        self.expire(now)
+        if len(self.buf) < self.min_window:
+            return None
+        m = np.mean([e for _, _, e in self.buf], axis=0)
+        return m / (np.linalg.norm(m) + 1e-12)
+
     def score(self, now=None):
         """Similarity of the averaged fresh window to the template, or None if there are fewer
         than min_window fresh embeddings."""

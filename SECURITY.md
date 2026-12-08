@@ -181,6 +181,8 @@ CameraSource thread ──newest frame + time──▶ Engine thread ──event
 | Extreme head rotation | MITIGATED | pose gate: unscored, bounded |
 | Owner leaning out, chair moved, clothes changed | MITIGATED | seat model learns only from fresh confirmed frames; seat occupancy never confirms identity |
 | Onlooker vs passer-by vs person facing away | MITIGATED / REQUIRES VALIDATION | `test_onlooker_needs_attention_not_just_presence`; yaw is only an approximation of gaze |
+| Someone slides into the seat without leaving the frame (same face track, no dot) | MITIGATED | swap check: the eye region is compared with the owner seen earlier this session (`swap_similarity` 0.80; one person stays above 0.86 within a session, `research/swap_calibration.py`); after a suspected swap only a familiar eye region or a score of owner_threshold + 0.08 confirms; `tests/test_swap.py` |
+| Close relatives (eye region scores ~0.70-0.73) | MITIGATED / REQUIRES VALIDATION | at the default bar a relative can pass a start check. Swap check while guarding; Strict raises the owner bar to 0.76; a start match below 0.80 warns that the light is too poor to tell lookalikes apart. Seen with one relative on 2026-12-08; the volunteer study should include family members |
 | People outside the camera's view | FUNDAMENTAL LIMITATION | |
 | Multiple monitors, DPI, hot-plug | FIXED (code) / REQUIRES VALIDATION (hardware) | a shield window per screen, following screen changes |
 | Screen capture or remote viewing of the shielded screen | FUNDAMENTAL LIMITATION | |
@@ -232,6 +234,7 @@ Run each with **Test mode on first** (Settings), then for real. Check the Activi
 
 - Only frames where the face points at the screen (head angle and iris gaze near the owner's usual) are scored. Someone who keeps their head turned is never scored as a stranger; a newly appeared face therefore has to be confirmed within `new_face_verify_s` (20 s) or the PC locks.
 
+- A close relative can score above the default owner bar (0.69). In dim light the owner's own score drops to the same range (~0.70-0.76), so no single bar separates them there: the swap check and the weak-match warning help, Strict helps in good light. Switching the room lights off mid-session can trip the swap check for the real owner, who is then locked within `new_face_verify_s` unless the match is strong.
 - RGB-only liveness can be beaten by video replay. The blink challenge needs the user to see the prompt, which is a top-most card on the primary monitor.
 - Quality, onlooker and frozen-frame thresholds are conservative defaults and have not yet been measured on real footage.
 - Sleep detection relies on an iteration gap. It does not listen for `WM_POWERBROADCAST`. Windows normally locks on resume, which Sentra respects.

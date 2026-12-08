@@ -878,7 +878,10 @@ class ActivityRow(QWidget):
 
 
 # =================================================================== settings
-SENSITIVITY = [("Relaxed", 0.63), ("Balanced", 0.66), ("Strict", 0.68)]
+# (name, stranger_threshold, owner_threshold). Strict raises the "it's you" bar too: a close
+# relative's eye region can score ~0.70-0.73, above the normal owner bar of 0.69, so moving only
+# the stranger bar could never keep them out. Needs good light (the owner scores ~0.73-0.76 when dim).
+SENSITIVITY = [("Relaxed", 0.63, 0.69), ("Balanced", 0.66, 0.69), ("Strict", 0.72, 0.76)]
 
 
 class SettingsPage(Page):
@@ -917,7 +920,7 @@ class SettingsPage(Page):
         self.sens = QButtonGroup(self)
         seg = QHBoxLayout()
         seg.setSpacing(0)
-        for i, (name, _) in enumerate(SENSITIVITY):
+        for i, (name, *_) in enumerate(SENSITIVITY):
             b = QPushButton(name)
             b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -948,8 +951,9 @@ class SettingsPage(Page):
         lock = self._section("LOCKING", [
             (self._text("Lock after you leave", "How long the seat must be empty before Windows locks."),
              hbox(self.away, self.away_lbl, spacing=10)),
-            (self._text("Stranger detection", "Balanced is tuned from real tests. Strict locks out others "
-                                              "faster but may lock you in bad light."), seg),
+            (self._text("Stranger detection", "Balanced is tuned from real tests. Strict also needs a closer "
+                                              "match to count as you, which keeps out lookalikes such as "
+                                              "family members, but it needs good light or it may lock you."), seg),
         ])
         self.shield = Toggle()
         self.shield.toggled.connect(lambda v: self._set("shield_enabled", v))
@@ -1023,7 +1027,8 @@ class SettingsPage(Page):
         self.profile_sub.setText(f"Enrolled {enrolled_on}" if enrolled_on else "")
         self.away.setValue(int(cfg.away_s))
         self.away_lbl.setText(f"{int(cfg.away_s)} s")
-        idx = min(range(len(SENSITIVITY)), key=lambda i: abs(SENSITIVITY[i][1] - cfg.stranger_threshold))
+        idx = min(range(len(SENSITIVITY)), key=lambda i: abs(SENSITIVITY[i][1] - cfg.stranger_threshold)
+                  + abs(SENSITIVITY[i][2] - cfg.owner_threshold))
         self.sens.button(idx).setChecked(True)
         self.shield.setChecked(cfg.shield_enabled)
         self.dry.setChecked(cfg.dry_run)
@@ -1054,7 +1059,11 @@ class SettingsPage(Page):
         self._set("away_s", float(v))
 
     def _sens(self, i):
-        self._set("stranger_threshold", SENSITIVITY[i][1])
+        if self.cfg is None:
+            return
+        _, stranger, owner = SENSITIVITY[i]
+        self.cfg.owner_threshold = owner                      # saved together with the stranger bar
+        self._set("stranger_threshold", stranger)
 
     def _scan_cameras(self):
         """List the cameras that actually open. Runs off the UI thread; not while guarding,

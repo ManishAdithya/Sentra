@@ -11,6 +11,9 @@ Inputs per tick (an Observation):
   * onlookers - other tracked faces paying attention to the screen
   * identity_changed - the tracked primary person changed since the last tick
   * blink    - a natural blink of the primary person was seen on this tick
+  * familiar - does the eye region look like the owner confirmed earlier this session?
+               False only after several new frames in a row say no (a suspected swap);
+               None when there is nothing to compare yet
 
 States and what they mean for protection:
   OWNER      owner confirmed from fresh evidence within a short hold
@@ -30,6 +33,9 @@ Security invariants (tested in tests/test_monitor.py):
     challenge_s, or at the latest unverified_s after the last confirmation
   * an occupied seat is never treated as the owner
   * a change of tracked person drops OWNER immediately
+  * after a suspected swap (familiar False), a template score that only just clears
+    owner_threshold no longer confirms the owner: it needs recheck_margin more, or the
+    familiar eye region back
 """
 from dataclasses import dataclass
 from enum import Enum
@@ -64,11 +70,12 @@ class Observation:
     blink: bool = False
     eyes_closed_s: float = 0.0
     quality: str = ""        # why the frame wasn't scored for image reasons ("dark", "blur", ...)
+    familiar: Optional[bool] = None
 
 
 @dataclass
 class Action:
-    kind: str                # "lock" | "shield_on" | "shield_off" | "challenge" | "gaze_challenge"
+    kind: str                # "lock" | "shield_on" | "shield_off" | "challenge" | "gaze_challenge" | "swap"
     reason: str = ""
 
 
@@ -98,6 +105,7 @@ class PresenceMonitor:
         self.last_score = None
         self.lock_reason = ""
         self.resumed_at = now
+        self.suspect = False                     # a swap is suspected; cleared by a strong confirmation
 
     def pause(self):
         self.state = State.PAUSED
@@ -195,11 +203,25 @@ class PresenceMonitor:
             self.challenge_until = t + c.gaze_challenge_s
             acts.append(Action("gaze_challenge", "returned" if returned else "new face"))
 
+        # The same tracked face, but the eyes no longer look like the owner confirmed earlier this
+        # session: someone may have slid into the seat without the face leaving the frame. A
+        # relative can clear owner_threshold on the template alone, so that no longer suffices.
+        if ob.familiar is False and not self.suspect:
+            self.suspect = True
+            self.stranger_since = None
+            if self.state == State.OWNER:
+                self.state = State.CHECKING
+            self.last_owner = min(self.last_owner, t - c.unverified_s + min(c.new_face_verify_s, c.unverified_s))
+            acts.append(Action("swap", "eye region changed"))
+
         challenged = self.challenge_until is not None
-        if ob.score is not None and ob.score >= c.owner_threshold and not challenged:
+        confirms = ob.score is not None and ob.score >= c.owner_threshold and (
+            not self.suspect or ob.familiar is True or ob.score >= c.owner_threshold + c.recheck_margin)
+        if confirms and not challenged:
             self.last_owner = t
             self.stranger_since = None
             self.state = State.OWNER
+            self.suspect = False
         elif ob.score is not None and ob.score < c.stranger_threshold:
             if self.stranger_since is None:
                 self.stranger_since = t

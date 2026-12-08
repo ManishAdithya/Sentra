@@ -25,6 +25,16 @@ class Config:
     score_max_age_s: float = 3.0     # embeddings older than this never count towards a score
     owner_threshold: float = 0.69    # smoothed score >= this -> owner confirmed
     stranger_threshold: float = 0.66  # smoothed score < this -> looks like someone else (tuned on live traces)
+    # swap check: while guarding, the eye region is compared with how the confirmed owner looked
+    # earlier in this session (raw embedding cosine). One person stays above ~0.86 within a session;
+    # two different people rarely reach 0.6 (research/swap_calibration.py). Below this for
+    # swap_ticks new frames in a row -> someone else may have taken the seat without leaving
+    # the frame, and the template score alone (a relative can reach 0.70+) is no longer trusted.
+    swap_similarity: float = 0.80
+    swap_ticks: int = 3
+    recheck_margin: float = 0.08     # after a suspected swap: an unfamiliar face needs owner_threshold + this
+    weak_match: float = 0.80         # a start check below this warns that the light is too poor to
+                                     # tell the owner apart from lookalikes (relatives score ~0.70)
     min_iod_px: float = 45.0         # inter-ocular distance needed to score a face (closeness)
     onlooker_min_iod_px: float = 25.0  # smaller faces (far background) are ignored as onlookers
     # Only frames where the person faces the screen the way the owner normally does are scored.
@@ -136,6 +146,7 @@ class Config:
 RANGES = {
     "camera": (0, 9), "fps": (1.0, 15.0), "max_faces": (1, 6), "window": (2, 20), "min_window": (2, 20),
     "score_max_age_s": (1.0, 10.0), "owner_threshold": (0.55, 0.95), "stranger_threshold": (0.5, 0.9),
+    "swap_similarity": (0.3, 0.99), "swap_ticks": (1, 20), "recheck_margin": (0.0, 0.3), "weak_match": (0.5, 0.95),
     "min_iod_px": (20.0, 200.0), "onlooker_min_iod_px": (10.0, 200.0), "max_pitch_dev": (5.0, 45.0), "max_gaze_dev": (0.03, 0.5),
     "max_yaw_dev": (5.0, 45.0), "seat_similarity": (0.2, 0.98), "eyes_visible": (0.1, 0.9),
     "away_s": (3.0, 300.0), "away_grace_s": (0.5, 10.0), "stranger_s": (1.0, 30.0), "unverified_s": (10.0, 600.0), "new_face_verify_s": (5.0, 600.0),
