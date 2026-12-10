@@ -99,6 +99,15 @@ class FaceTracker:
             used_d.add(i)
             used_t.add(tid)
             self._refresh(self.tracks[tid], dets[i], t)
+        # The primary face hidden for a moment (a hand rubbing the eyes, a sneeze, a tissue) and back
+        # as the only face: the same person, even if the head moved. A different person taking
+        # the seat this quickly is the engine's swap check's job, not the tracker's.
+        prim = self.tracks.get(self.primary)
+        free = [i for i in range(len(dets)) if i not in used_d]
+        if prim is not None and self.primary not in used_t and len(dets) == 1 and free                 and len(self.tracks) == 1:
+            used_d.add(free[0])
+            used_t.add(prim.id)
+            self._refresh(prim, dets[free[0]], t)
         for i, det in enumerate(dets):
             if i not in used_d:
                 tr = Track(self.next_id, det[0], det[1], t, t, det[3], det[2])

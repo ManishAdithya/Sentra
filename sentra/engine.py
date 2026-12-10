@@ -58,7 +58,9 @@ class Engine:
         self.lm = landmarker
         self.cam = camera or camlib.CameraSource(cfg.camera, clock=clock)
         self.frozen = camlib.FrozenDetector(cfg.frozen_s)
-        self.tracker = FaceTracker()
+        # a face hidden for less than return_check_s (rubbing the eyes, a sneeze) keeps its track:
+        # longer and it counts as someone returning (dot challenge)
+        self.tracker = FaceTracker(coast_s=min(cfg.return_check_s, 10.0))
         self.t0, self.last_ts = clock(), -1
         self.stop_evt = threading.Event()
         self.pause_until = 0.0
@@ -531,7 +533,10 @@ class Engine:
         newest = self.scorer.newest()
         if newest != self.last_emb_t:                     # count each new frame once
             self.last_emb_t = newest
-            self.unfamiliar = self.unfamiliar + 1 if sim < self.cfg.swap_similarity else 0
+            # only a full window counts against the person: the first frames after the eyes were
+            # covered or rubbed (red, watery, half-open) don't look like the usual owner yet
+            full = self.scorer.fresh_count(t) >= self.cfg.window
+            self.unfamiliar = self.unfamiliar + 1 if sim < self.cfg.swap_similarity and full else 0
         if self.unfamiliar >= self.cfg.swap_ticks:
             return False
         return True if sim >= self.cfg.swap_similarity else None
@@ -541,6 +546,8 @@ class Engine:
         slide into the seat can't drag it along). After a suspected swap is cleared by a strong
         confirmation (e.g. glasses put on), start the reference again from the current window."""
         m, mon = self.win_mean, self.monitor
+        if was_suspect and not mon.suspect:
+            self.unfamiliar = 0                           # cleared: never flag the same evidence twice
         if m is None or mon.state != State.OWNER or mon.suspect or self.scorer.fresh_count() < self.cfg.window:
             return
         if self.owner_ref is None or (was_suspect and not mon.suspect):

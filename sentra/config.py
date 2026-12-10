@@ -31,7 +31,7 @@ class Config:
     # swap_ticks new frames in a row -> someone else may have taken the seat without leaving
     # the frame, and the template score alone (a relative can reach 0.70+) is no longer trusted.
     swap_similarity: float = 0.80
-    swap_ticks: int = 3
+    swap_ticks: int = 4
     recheck_margin: float = 0.08     # after a suspected swap: an unfamiliar face needs owner_threshold + this
     weak_match: float = 0.80         # a start check below this warns that the light is too poor to
                                      # tell the owner apart from lookalikes (relatives score ~0.70)

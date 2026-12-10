@@ -106,6 +106,7 @@ class PresenceMonitor:
         self.lock_reason = ""
         self.resumed_at = now
         self.suspect = False                     # a swap is suspected; cleared by a strong confirmation
+        self.lost_since = None                   # the face was lost at this time (any reason)
 
     def pause(self):
         self.state = State.PAUSED
@@ -162,6 +163,8 @@ class PresenceMonitor:
             # of frame) that is not "away". An occupied seat can't keep the screen open
             # forever: the owner must be re-confirmed within unverified_s.
             self.stranger_since = None
+            if self.lost_since is None:
+                self.lost_since = t
             if ob.occupied:
                 self.absent_since = None
                 self.state = State.CHECKING
@@ -183,6 +186,14 @@ class PresenceMonitor:
         # replaying a video of them, held up after they left
         returned = self.absent_since is not None and t - self.absent_since >= c.return_check_s
         self.absent_since = None
+        # The face back after being hidden for a moment (rubbing the eyes, a sneeze) keeps its
+        # track, so no dot. But it may be someone else, and one who keeps their head turned is
+        # never scored: it must be confirmed again as soon as a new face would be.
+        if self.lost_since is not None and t - self.lost_since >= c.away_grace_s / 2:
+            if self.state == State.OWNER:
+                self.state = State.CHECKING
+            self.last_owner = min(self.last_owner, t - c.unverified_s + min(c.new_face_verify_s, c.unverified_s))
+        self.lost_since = None
 
         if ob.identity_changed:
             # a different tracked person: nothing confirmed about the previous one carries over

@@ -96,7 +96,7 @@ def test_engine_flags_a_different_person_on_the_same_track():
     assert e.owner_ref is not None and float(e.owner_ref @ owner) > 0.95
     assert False not in seen[:30]
     first = seen.index(False)
-    assert 30 < first <= 36                                  # within ~1.5 s of the swap
+    assert 30 < first <= 39                                  # within ~2 s of the swap (a full window, then 4 frames)
     assert float(e.owner_ref @ owner) > 0.95                 # mom never got into the reference
 
 
@@ -115,3 +115,34 @@ def test_engine_does_not_flag_the_same_person_with_noise():
         assert e._familiar(t) is not False
         e._update_owner_ref(False)
         t += 0.25
+
+
+# ------------------------------------------------------------------ rubbing the eyes, a sneeze
+def test_face_hidden_for_two_seconds_keeps_its_track():
+    from sentra.tracking import FaceTracker
+    from test_hardening import face
+    tr = FaceTracker(coast_s=5.0)
+    owner = tr.update([face(300, 200, 80)], [(0, 0)], 0.0).id
+    for i in range(1, 9):
+        assert tr.update([], [], 0.25 * i) is None            # hands over the face, 2 s
+    p = tr.update([face(420, 260, 80)], [(0, 0)], 2.25)       # back, head moved by the sneeze
+    assert p.id == owner and not tr.changed
+
+
+def test_back_after_a_sneeze_no_dot_but_must_be_confirmed_again():
+    m = PresenceMonitor(CFG, 0.0)
+    out, t = [], 0.0
+    for _ in range(80):                                       # the owner, 20 s
+        out += m.step(Observation(t, True, 0.90, familiar=True)); t += 0.25
+    for _ in range(8):                                        # face hidden 2 s, seat looks empty
+        out += m.step(Observation(t, False)); t += 0.25
+    lock_t = None
+    for _ in range(4 * 40):                                   # back, head turned: never scored
+        acts = m.step(Observation(t, True, None))
+        out += acts
+        if any(a.kind == "lock" for a in acts):
+            lock_t = t
+            break
+        t += 0.25
+    assert not [a for a in out if a.kind == "gaze_challenge"]
+    assert lock_t is not None and lock_t - 22.0 <= CFG.new_face_verify_s + 0.5
