@@ -132,6 +132,7 @@ class PeriocularAuth:
         self.emb = embedder or Embedder()
         self.store = store or TemplateStore()
         self.threshold = self.emb.cfg["biohash_threshold"]
+        self._reset_grants = {}               # user -> monotonic time the owner proved it another way
 
     def embed_frames(self, frames_gray, landmarks):
         crops = [periocular_crop(g, p) for g, p in zip(frames_gray, landmarks)]
@@ -159,6 +160,35 @@ class PeriocularAuth:
         self.store.log(event="wrong_pin", user=user)
         wait = self.store.record_attempt(user, False)
         return {"ok": False, "reason": "wrong PIN", "retry_in": wait}
+
+    RESET_GRANT_S = 300.0
+
+    def grant_reset(self, user):
+        """The app proved the owner is at the keyboard another way (their Windows sign-in, see
+        sentra/winverify.py). Allows one PIN reset for `user` within RESET_GRANT_S. Kept in memory
+        only: a restart forgets it."""
+        self._reset_grants[user] = time.monotonic()
+        self.store.log(event="pin_reset_authorised", user=user, by="windows sign-in")
+
+    def reset_pin(self, user, pin, embeddings):
+        """Forgot PIN: replace the template with a new one under a new PIN. The old template can't
+        be reused (it is locked with the old PIN, which is never stored), so the eyes are enrolled
+        again and every extra look goes with it. Needs a grant_reset() for this user, used once."""
+        granted = self._reset_grants.pop(user, None)
+        if granted is None or time.monotonic() - granted > self.RESET_GRANT_S:
+            self.store.log(event="pin_reset_refused", user=user, reason="not authorised")
+            raise PermissionError("Confirm it's you with your Windows sign-in first.")
+        if not self.exists(user):
+            raise PermissionError(f"'{user}' is not enrolled")
+        old = self.store.db.pop(user)
+        try:
+            version = self.enrol(user, pin, embeddings)
+        except Exception:
+            self.store.db[user] = old                 # never leave the owner without a profile
+            raise
+        self.store.record_attempt(user, True)         # a fresh start for the throttle
+        self.store.log(event="pin_reset", user=user, version=version)
+        return version
 
     def enrol(self, user, pin, embeddings):
         """Average several frames for a stable template, then BioHash it with a fresh salt.

@@ -13,12 +13,12 @@ from .pages import (ActivityPage, CapturePage, ExistingPage, HomePage, PinPage, 
                     SettingsPage, SplashPage, WelcomePage, button, hbox, vbox)
 from .motion import Backdrop, Curtain, NavIndicator
 from .widgets import Dot, label, svg_pixmap
-from .workers import CaptureWorker, EngineBridge, ModelLoader
+from .workers import CaptureWorker, EngineBridge, ModelLoader, WindowsCheck
 
 APPROVAL_S = 300          # an approval to add a new profile lasts this long
 PIN_EYEBROW = {"verify": "START GUARDING", "add_look": "ADD A LOOK", "approve": "APPROVE NEW PROFILE",
                "revoke": "DELETE PROFILE"}
-BACK_PAGE = {"enrol": "profile", "add_look": "settings", "approve": "welcome", "revoke": "settings"}
+BACK_PAGE = {"enrol": "profile", "reset": "profile", "add_look": "settings", "approve": "welcome", "revoke": "settings"}
 
 W = QFont.Weight
 
@@ -333,6 +333,8 @@ class MainWindow(QWidget):
         self.approved_at = None                       # monotonic time an enrolled person OK'd a new profile
         self.glasses_pin = None                       # held only between enrolment and the glasses question
         self.look_from = "settings"
+        self.reset_from = None                        # Forgot PIN: (purpose, user) of the PIN screen it came from
+        self.win_check = None
 
         root = self.root = Backdrop(self)
         root.setGeometry(self.rect())
@@ -370,12 +372,13 @@ class MainWindow(QWidget):
         p["welcome"].setup.connect(self._new_profile)
         p["welcome"].existing.connect(self._choose_existing)
         p["welcome"].back.connect(lambda: self.goto("settings"))
-        p["profile"].back.connect(lambda: self.goto("welcome"))
+        p["profile"].back.connect(self._profile_back)
         p["profile"].proceed.connect(self._enrol)
         p["existing"].back.connect(lambda: self.goto("welcome"))
         p["existing"].chosen.connect(self._existing_chosen)
         p["pin"].back.connect(self._pin_back)
         p["pin"].submitted.connect(self._arm_with_pin)
+        p["pin"].forgot.connect(self._forgot_pin)
         p["capture"].cancel.connect(self._cancel_capture)
         p["capture"].retry.connect(self._retry_capture)
         p["home"].start_stop.connect(self._start_stop)
@@ -443,6 +446,7 @@ class MainWindow(QWidget):
         """Only the first profile can be made freely. After that an enrolled person must confirm
         (PIN + eyes + liveness) before anyone new is added, so a passer-by can't enrol themselves."""
         self.approved_at = None
+        self._end_reset()
         if self.auth.store.db:
             self._choose_existing(approve=True)
         else:
@@ -476,7 +480,18 @@ class MainWindow(QWidget):
         self.goto("home")
 
     # ---------------- enrolment
+    def _profile_back(self):
+        if self.reset_from:
+            purpose, user = self.reset_from
+            self._end_reset()
+            self._ask_pin(purpose, user)
+        else:
+            self.goto("welcome")
+
     def _enrol(self, name, pin):
+        if self.reset_from:
+            self._capture("reset", self.reset_from[1], pin)
+            return
         if not self._approved():
             self.p["profile"].show_error("An enrolled person must approve a new profile first. "
                                          "Go back and choose 'Set up Sentra' again.")
@@ -496,8 +511,45 @@ class MainWindow(QWidget):
 
     def _ask_pin(self, purpose, user, eyebrow=None):
         self.pin_purpose, self.pin_user = purpose, user
-        self.p["pin"].prepare(user, eyebrow=eyebrow or PIN_EYEBROW.get(purpose, "START GUARDING"))
+        self.p["pin"].prepare(user, eyebrow=eyebrow or PIN_EYEBROW.get(purpose, "START GUARDING"),
+                              can_forget=purpose != "approve")
         self.goto("pin")
+
+    # ---------------- forgot PIN
+    def _forgot_pin(self):
+        """The PIN can't be recovered (it's never stored), so the owner proves who they are with
+        their Windows sign-in, then chooses a new PIN and enrols their eyes again."""
+        user = self.pin_user or self.cfg.user
+        if self.win_check is not None or not user:
+            return
+        wait = self.auth.store.wait_s(user)
+        if wait > 0:
+            self.p["pin"].fail(f"Too many failed tries. Wait {wait} s, then try again.")
+            return
+        self.p["pin"].busy(True)
+        self.win_check = WindowsCheck(f"Sentra: confirm it's you to reset the PIN for {user}.",
+                                      int(self.winId()))
+        self.win_check.done.connect(lambda r, u=user, p=self.pin_purpose: self._windows_checked(r, u, p))
+        self.win_check.start()
+
+    def _windows_checked(self, result, user, purpose):
+        self.win_check = None
+        self.p["pin"].busy(False)
+        if result == "verified":
+            self.auth.grant_reset(user)
+            self.reset_from = (purpose, user)
+            self.p["profile"].set_reset(user)
+            self.goto("profile")
+        elif result == "failed":
+            self.auth.store.log(event="pin_reset_failed", user=user, reason="windows sign-in not confirmed")
+            self.auth.store.record_attempt(user, False)
+            self.p["pin"].fail("Windows didn't confirm it's you, so the PIN can't be reset.")
+        elif result == "unavailable":
+            self.p["pin"].fail("Couldn't open the Windows sign-in check on this PC.")
+
+    def _end_reset(self):
+        self.reset_from = None
+        self.p["profile"].set_reset(None)
 
     def _pin_back(self):
         self.goto(self._back_from(self.pin_purpose))
@@ -576,7 +628,7 @@ class MainWindow(QWidget):
 
     def _retry_capture(self):
         mode, user, pin = self.pending
-        if mode == "enrol":
+        if mode in ("enrol", "reset"):
             self._capture(mode, user, pin)
         else:
             self._ask_pin(mode, user)
@@ -609,6 +661,22 @@ class MainWindow(QWidget):
                     yes="Yes, add that look", no="No, I don't"))
             else:
                 cap.show_result(False, "Couldn't capture", reason)
+            return
+        if mode == "reset":
+            if res.get("ok"):
+                self._end_reset()
+                if self.cfg.user in ("", user):
+                    self.cfg.user = user
+                    self.cfg.save()
+                self.glasses_pin = pin
+                cap.show_result(True, "New PIN set", f"Sentra knows your eyes again, {user}. One quick question next.")
+                QTimer.singleShot(1400, lambda: self._ask(
+                    "glasses", "ONE MORE THING", "Do you sometimes wear glasses?",
+                    "Your extra looks were removed with the old PIN. If you wear glasses only some of the "
+                    "time, Sentra can learn you both ways again now. Takes about 30 seconds.",
+                    yes="Yes, add that look", no="No, I don't"))
+            else:
+                cap.show_result(False, "Couldn't set the new PIN", reason)
             return
         if mode == "approve" and res.get("ok"):
             self.approved_at = time.monotonic()

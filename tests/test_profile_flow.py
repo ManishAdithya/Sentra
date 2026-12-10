@@ -192,3 +192,76 @@ def test_strict_raises_the_owner_bar_too(win):
     assert win.cfg.owner_threshold == 0.76 and win.cfg.stranger_threshold == 0.72
     s._sens(1)
     assert win.cfg.owner_threshold == 0.69 and win.cfg.stranger_threshold == 0.66
+
+
+class FakeCheck:
+    """Stands in for the Windows sign-in check; the test decides the answer."""
+    made = []
+
+    def __init__(self, message, hwnd=None):
+        from PySide6.QtCore import QObject, Signal
+
+        class Bridge(QObject):
+            done = Signal(str)
+        self.bridge = Bridge()
+        self.done = self.bridge.done
+        FakeCheck.made.append(self)
+
+    def start(self):
+        pass
+
+
+def forgot_setup(win, monkeypatch):
+    from sentra.app import window as wmod
+    FakeCheck.made = []
+    monkeypatch.setattr(wmod, "WindowsCheck", FakeCheck)
+    win.auth = FakeAuth(["ana"])
+    st = win.auth.store
+    st.logged, st.fails = [], []
+    st.log = lambda **kw: st.logged.append(kw)
+    st.record_attempt = lambda user, ok: st.fails.append((user, ok))
+    win.auth.grants = []
+    win.auth.grant_reset = lambda user: win.auth.grants.append(user)
+    win.cfg.user = "ana"
+    win._start_stop()
+    assert page(win) == "pin" and win.p["pin"].forgot_btn.isVisibleTo(win.p["pin"])
+    win.p["pin"].forgot.emit()
+    assert len(FakeCheck.made) == 1
+
+
+def test_forgot_pin_after_windows_says_yes(win, monkeypatch):
+    forgot_setup(win, monkeypatch)
+    FakeCheck.made[0].done.emit("verified")
+    assert win.auth.grants == ["ana"] and page(win) == "profile"
+    prof = win.p["profile"]
+    assert prof.name.text() == "ana" and prof.name.isReadOnly()
+    win._enrol("ana", "482915")
+    assert win.captures[-1] == ("reset", "ana", "482915")
+    win._capture_done({"ok": True, "reason": "Template v2 issued"})
+    assert page(win) == "question" and win.question == "glasses"
+    assert win.reset_from is None and not prof.name.isReadOnly()      # back to normal for new profiles
+
+
+def test_forgot_pin_when_windows_says_no(win, monkeypatch):
+    forgot_setup(win, monkeypatch)
+    FakeCheck.made[0].done.emit("failed")
+    assert page(win) == "pin" and win.captures == [] and win.auth.grants == []
+    assert win.auth.store.fails == [("ana", False)]
+    assert "Windows didn't confirm" in win.p["pin"].error.text()
+
+
+def test_forgot_pin_cancelled_or_back(win, monkeypatch):
+    forgot_setup(win, monkeypatch)
+    FakeCheck.made[0].done.emit("cancelled")
+    assert page(win) == "pin" and win.auth.grants == [] and win.auth.store.fails == []
+    win.p["pin"].forgot.emit()
+    FakeCheck.made[1].done.emit("verified")
+    win.p["profile"].back.emit()                                       # changed their mind
+    assert page(win) == "pin" and win.pin_purpose == "verify" and win.reset_from is None
+
+
+def test_no_forgot_link_when_approving(win):
+    win.auth = FakeAuth(["ana"])
+    win._new_profile()
+    win._existing_chosen("ana")
+    assert page(win) == "pin" and not win.p["pin"].forgot_btn.isVisibleTo(win.p["pin"])

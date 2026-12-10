@@ -25,7 +25,7 @@ a = Analysis(
     pathex=[ROOT],
     binaries=binaries,
     datas=datas,
-    hiddenimports=mp_hidden + ["sentra.app.run", "sklearn.decomposition", "sklearn.discriminant_analysis"],
+    hiddenimports=mp_hidden + ["sentra.app.run", "sentra.winverify", "winrt.windows.security.credentials.ui", "winrt.windows.foundation", "sklearn.decomposition", "sklearn.discriminant_analysis"],
     excludes=["tkinter", "fastapi", "uvicorn", "pytest", "IPython", "pystray",
               "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore", "PySide6.QtQuick",
               "PySide6.QtQml", "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization"],

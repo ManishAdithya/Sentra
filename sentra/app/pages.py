@@ -174,13 +174,15 @@ class WelcomePage(Page):
 class ProfilePage(Page):
     back = Signal()
     proceed = Signal(str, str)
+    CREATE_SUB = ("Your PIN locks your eye template. Sentra stores a scrambled 1024-bit code, never "
+                  "a photo, and the code is useless without the PIN.")
 
     def __init__(self):
         super().__init__()
-        eyebrow = Eyebrow("Step 1 of 2")
-        title = Title("Create your profile", 40)
-        sub = label("Your PIN locks your eye template. Sentra stores a scrambled 1024-bit code, never "
-                    "a photo, and the code is useless without the PIN.", T.body_font(15), "Muted", wrap=True)
+        self.reset_user = None                 # set: "Forgot PIN", choosing a new PIN for this profile
+        self.eyebrow = eyebrow = Eyebrow("Step 1 of 2")
+        self.title = title = Title("Create your profile", 40)
+        self.sub = sub = label(self.CREATE_SUB, T.body_font(15), "Muted", wrap=True)
         sub.setMaximumWidth(520)
         self.name = QLineEdit()
         self.name.setPlaceholderText("Your name")
@@ -210,12 +212,26 @@ class ProfilePage(Page):
         vis.setFixedWidth(374)
         self.setLayout(hbox(left, None, vbox(None, vis, None), margins=(64, 0, 56, 30)))
 
+    def set_reset(self, user):
+        """user: choose a new PIN for this enrolled profile (Forgot PIN). None: a new profile."""
+        self.reset_user = user
+        self.eyebrow.setText("Forgot PIN" if user else "Step 1 of 2")
+        self.title.setText("Choose a new PIN" if user else "Create your profile")
+        self.sub.setText("Windows confirmed it's you. Choose a new PIN, then look at the camera so Sentra can "
+                         "learn your eyes again: your old eye template was locked with the old PIN and "
+                         "can't be reused. Any extra look (glasses) goes too; you can add it again."
+                         if user else self.CREATE_SUB)
+        self.name.setReadOnly(bool(user))
+
     def on_show(self):
-        self.name.clear()
+        if self.reset_user:
+            self.name.setText(self.reset_user)
+        else:
+            self.name.clear()
         self.pin1.clear()
         self.pin2.clear()
         self.error.setText("")
-        self.name.setFocus()
+        (self.pin1 if self.reset_user else self.name).setFocus()
 
     def show_error(self, msg, field=None):
         self.error.setText(msg)
@@ -284,6 +300,7 @@ class ExistingPage(Page):
 class PinPage(Page):
     back = Signal()
     submitted = Signal(str)
+    forgot = Signal()
 
     def __init__(self):
         super().__init__()
@@ -298,12 +315,22 @@ class PinPage(Page):
         self.back_btn.clicked.connect(self.back)
         go = button("Continue", width=160)
         go.clicked.connect(lambda: self.pin.text and self.submitted.emit(self.pin.text))
+        self.forgot_btn = button("Forgot PIN?", "Ghost")
+        self.forgot_btn.clicked.connect(self.forgot)
         logo = label("")
         logo.setPixmap(svg_pixmap("logo.svg", 72))
         self.setLayout(vbox(None, logo, 18, self.eyebrow, self.title, self.sub, 26, self.pin, 6, self.error, 18,
-                            hbox(self.back_btn, go, None), None, spacing=10, margins=(64, 0, 64, 30)))
+                            hbox(self.back_btn, go, 12, self.forgot_btn, None), None, spacing=10,
+                            margins=(64, 0, 64, 30)))
 
-    def prepare(self, user, eyebrow="START GUARDING"):
+    def busy(self, on):
+        """While the Windows sign-in check is open."""
+        self.forgot_btn.setEnabled(not on)
+        self.forgot_btn.setText("Waiting for Windows..." if on else "Forgot PIN?")
+
+    def prepare(self, user, eyebrow="START GUARDING", can_forget=True):
+        self.forgot_btn.setVisible(can_forget)
+        self.busy(False)
         self.eyebrow.setText(eyebrow)
         self.sub.setText(f"Enter the PIN for {user}. Then look at the camera and blink when asked.")
         self.error.setText("")
@@ -474,8 +501,8 @@ class CapturePage(Page):
         self.hint.setText("")
         self.retry_btn.hide()
         self.cancel_btn.setText("Cancel")
-        if mode == "enrol":
-            self.eyebrow.setText("STEP 2 OF 2")
+        if mode in ("enrol", "reset"):
+            self.eyebrow.setText("FORGOT PIN · STEP 2 OF 2" if mode == "reset" else "STEP 2 OF 2")
             self.title.setText("Look at the camera")
             self.instr.setText("Hold still with your eyes open. Sentra captures 20 views of your eye "
                                "region. Glasses are fine.")
@@ -517,14 +544,14 @@ class CapturePage(Page):
         if out.get("phase") == "compute":
             self.title.setText("Checking...")
             self.hint.setText("")
-            if self.mode == "enrol":
+            if self.mode in ("enrol", "reset"):
                 self.ring.set(1.0, "100%")
             return
         self.hint.setText(out.get("hint", "") if out.get("hint") != "No face detected" else
                           "Move into view of the camera")
         if self.mode == "add_look" and out.get("phase") in ("switch", "capture2"):
             self._second_step(out)
-        elif self.mode == "enrol":
+        elif self.mode in ("enrol", "reset"):
             pr = out.get("progress", 0.0)
             self.ring.set(pr, f"{int(pr * 100)}%")
         else:
@@ -795,6 +822,14 @@ def describe(ev):
         return "Guarding started", f"Confirmed with match {ev.get('score', 0):.2f}" + (" (test mode)" if ev.get("dry_run") else ""), T.ACCENT, time_
     if e == "sentra_stopped":
         return "Guarding stopped", "", T.IDLE, time_
+    if e == "pin_reset":
+        return "PIN reset", f"Confirmed with Windows sign-in; eyes enrolled again (template v{ev.get('version', 1)})", T.WARN, time_
+    if e == "pin_reset_failed":
+        return "PIN reset refused", "Windows didn't confirm it was you", T.DANGER, time_
+    if e == "swap_suspected":
+        return "Different person suspected", "Eyes changed without the face leaving; confirming again", T.WARN, time_
+    if e == "weak_match":
+        return "Weak match at start", f"Match {ev.get('score', 0):.2f}: too dim to tell lookalikes apart", T.WARN, time_
     if e == "enrol":
         return "Profile created", f"Template v{ev.get('version', 1)} from {ev.get('frames', 0)} frames", T.ACCENT, time_
     if e == "verify" and not ev.get("accepted"):

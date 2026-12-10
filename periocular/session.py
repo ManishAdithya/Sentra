@@ -63,7 +63,7 @@ class Session:
         if mode == "enrol" and self.auth.exists(user):
             self.auth.store.log(event="enrol_refused", user=user, reason="username already enrolled")
             return f"'{user}' is already enrolled. Revoke it first (requires verification)."
-        if mode in ("verify", "revoke", "add_look") and not self.auth.exists(user):
+        if mode in ("verify", "revoke", "add_look", "reset") and not self.auth.exists(user):
             return f"'{user}' is not enrolled"
         if mode in ("verify", "revoke", "add_look") and hasattr(self.auth, "check_pin"):
             r = self.auth.check_pin(user, pin)             # say so now, not after the camera step
@@ -71,7 +71,7 @@ class Session:
                 return pin_message(r)
         self.reset()
         self.mode, self.user, self.pin, self.phase, self.started = mode, user, pin, "capture", time.time()
-        if mode != "enrol":
+        if mode not in ("enrol", "reset"):
             self.challenge = BlinkChallenge(window_s=CHALLENGE_S)
         return None
 
@@ -127,10 +127,10 @@ class Session:
         })
         if not close_enough:
             out["hint"] = "Move closer to the camera"
-        elif not eyes_open and self.phase == "capture" and self.mode == "enrol":
+        elif not eyes_open and self.phase == "capture" and self.mode in ("enrol", "reset"):
             out["hint"] = "Keep your eyes open"
         if self.phase == "capture":
-            if self.mode == "enrol":
+            if self.mode in ("enrol", "reset"):
                 if good and now - self.last_cap > 0.12:
                     self.frames.append(crop); self.last_cap = now
                 if len(self.frames) >= ENROL_FRAMES:
@@ -207,7 +207,7 @@ class Session:
 
     def _progress(self, out, now):
         out["phase"] = self.phase
-        if self.mode == "enrol":
+        if self.mode in ("enrol", "reset"):
             out["progress"] = min(1.0, len(self.frames) / ENROL_FRAMES)
         elif self.phase in ("switch", "capture2", "compute") and self.mode == "add_look":
             out["progress"] = min(1.0, len(self.frames2) / ENROL_FRAMES)
@@ -230,9 +230,9 @@ class Session:
     def compute(self):
         mode, user, pin, frames = self.mode, self.user, self.pin, list(self.frames)
         emb = self.auth.emb(frames)
-        if mode == "enrol":
+        if mode in ("enrol", "reset"):
             try:
-                v = self.auth.enrol(user, pin, emb)
+                v = self.auth.enrol(user, pin, emb) if mode == "enrol" else self.auth.reset_pin(user, pin, emb)
                 rec = self.auth.store.db[user]
                 res = {"ok": True, "reason": f"Template v{v} issued", "version": v,
                        "template": rec["template"], "salt": rec["salt"], "bits": rec["bits"]}

@@ -105,3 +105,21 @@ class EngineBridge(QObject):
 
     def __call__(self, kind, payload):
         self.event.emit(kind, payload)
+
+
+class WindowsCheck(QThread):
+    """Forgot PIN: the Windows sign-in check (Hello, or the Windows password box) off the UI
+    thread. done(result): "verified", "failed", "cancelled" or "unavailable"."""
+    done = Signal(str)
+
+    def __init__(self, message, hwnd=None):
+        super().__init__()
+        self.message, self.hwnd = message, hwnd
+
+    def run(self):
+        from ..winverify import verify_owner
+        try:
+            r = verify_owner(self.message, self.hwnd)
+        except Exception:
+            r = "unavailable"
+        self.done.emit(r)
